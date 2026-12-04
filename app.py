@@ -57,6 +57,7 @@ LAYOUT_MAP = {
     "line_chart": "折れ線グラフ（推移・トレンド）",
     "bar_chart": "棒グラフ（比較・実績）",
     "pie_chart": "円グラフ（構成比・内訳）",
+    "radar_chart": "レーダーチャート（多項目バランス評価）",
     "text": "解説スライド（文章メイン または 写真添え）",
     "step": "実行ステップ（フロー・手順図）",
     "checklist": "チェックリスト（確認項目一覧）",
@@ -152,12 +153,13 @@ def clean_step_text(text):
     return cleaned.strip()
 
 
-# 5件以上のステップ項目がある場合に、4枠に収めつつ5件目以降を省略せず統合するヘルパー
 def normalize_step_descs_to_4(step_descs):
     cleaned_list = [clean_step_text(x) for x in (step_descs or []) if clean_step_text(x)]
+    if not cleaned_list:
+        return ["ステップ 1", "ステップ 2", "ステップ 3", "ステップ 4"]
     if len(cleaned_list) <= 4:
         while len(cleaned_list) < 4:
-            cleaned_list.append(f"アクション {len(cleaned_list) + 1}")
+            cleaned_list.append("")
         return cleaned_list[:4]
     first_three = cleaned_list[:3]
     merged_fourth = " / ".join(cleaned_list[3:])
@@ -171,86 +173,65 @@ def sanitize_main_item(main_item, clean_ch_title):
         if 2 <= len(first_part) <= 15:
             main_item = first_part
         else:
-            if "推移" in clean_ch_title or "売上" in clean_ch_title:
-                main_item = "売上実績は堅調に推移"
-            elif "チャネル" in clean_ch_title or "販売経路" in clean_ch_title:
-                main_item = "自社EC依存とモール拡大"
-            elif "要因" in clean_ch_title or "分析" in clean_ch_title or "顧客" in clean_ch_title or "構成" in clean_ch_title:
-                main_item = "分析結果の主要ポイント"
-            elif "アクション" in clean_ch_title or "手順" in clean_ch_title or "戦略" in clean_ch_title or "施策" in clean_ch_title or "目標" in clean_ch_title:
-                main_item = "今後の重要施策と計画"
-            elif "チェック" in clean_ch_title or "確認" in clean_ch_title or "課題" in clean_ch_title:
-                main_item = "現状の主要課題と確認事項"
-            elif "表" in clean_ch_title or "タスク" in clean_ch_title or "管理" in clean_ch_title:
-                main_item = "実行施策の進捗一覧"
-            else:
-                main_item = clean_ch_title[:12]
+            main_item = clean_ch_title[:12] if clean_ch_title else "主要ポイント"
     return main_item
 
 
+# ★入力メモのみから章固有のグラフデータを抽出★
 def extract_chapter_specific_chart_data(chapter_title, body_text, raw_memo):
     combined = f"{chapter_title} {body_text}"
 
-    if any(kw in combined for kw in ["月別", "1月", "2月", "3月", "4月", "5月", "6月", "推移"]):
+    # 月別推移（例: 1月：8万円 〜 6月：15万円）
+    if any(kw in combined for kw in ["推移", "1月", "2月", "3月", "4月", "5月", "6月", "消費額"]):
         month_matches = re.findall(r'(?:^|\n|\s)([1-9]|1[0-2])月[：:\s]+([\d,]+(?:\.\d+)?)\s*(?:万|万円)?', raw_memo)
         if len(month_matches) >= 3:
-            cats = [f"{m[0]}月" for m in month_matches]
-            vals = [parse_number_with_comma(m[1]) for m in month_matches]
             return {
-                "title": "月別売上推移",
+                "title": "月別推移",
                 "unit": "万円",
-                "categories": cats,
-                "series_name": "月別売上高（万円）",
-                "values": vals
+                "categories": [f"{m[0]}月" for m in month_matches],
+                "series_name": "月別推移",
+                "values": [parse_number_with_comma(m[1]) for m in month_matches]
             }
 
-    if any(kw in combined for kw in ["カテゴリー", "カテゴリ", "生活雑貨", "家電"]):
-        cat_matches = re.findall(r'(?:^|\n)([^\n：:]+?)[：:]\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*[%％]', raw_memo)
-        valid_cats = [(c.strip(), parse_number_with_comma(v)) for c, v in cat_matches if any(k in c for k in ["雑貨", "家電", "ファッション", "食品", "その他"])]
-        if len(valid_cats) >= 3:
+    # 部署別比較（例: 営業部：32,000円）
+    if any(kw in combined for kw in ["部署", "営業部", "制作部", "管理部", "開発部", "カスタマーサポート部"]):
+        dept_matches = re.findall(r'(?:^|\n)([^\n：:]+?)[：:]\s*([\d,]+(?:\.\d+)?)\s*円', raw_memo)
+        valid_depts = [(d.strip(), parse_number_with_comma(v)) for d, v in dept_matches if "部" in d]
+        if len(valid_depts) >= 2:
             return {
-                "title": "商品カテゴリー別売上構成",
+                "title": "部署別消費額",
+                "unit": "円",
+                "categories": [x[0] for x in valid_depts],
+                "series_name": "消費額（円）",
+                "values": [x[1] for x in valid_depts]
+            }
+
+    # 満足度5項目（例: 味の満足度：4.2点）
+    if any(kw in combined for kw in ["満足度", "アンケート", "味の満足度", "価格の満足度", "種類の豊富さ"]):
+        score_matches = re.findall(r'(?:^|\n)([^\n：:]+?)[：:]\s*(\d+(?:\.\d+)?)\s*点', raw_memo)
+        if len(score_matches) >= 3:
+            return {
+                "title": "満足度評価スコア",
+                "unit": "点",
+                "categories": [m[0].strip() for m in score_matches],
+                "series_name": "5段階評価",
+                "values": [parse_number_with_comma(m[1]) for m in score_matches]
+            }
+
+    # 割合・構成比（例: チョコレート：30％）
+    if any(kw in combined for kw in ["構成", "ランキング", "割合", "購入場所", "％", "%"]):
+        pct_matches = re.findall(r'(?:^|\n)([^\n：:]+?)[：:]\s*(\d+(?:\.\d+)?)\s*[%％]', raw_memo)
+        if len(pct_matches) >= 2:
+            return {
+                "title": clean_chapter_title(chapter_title) or "構成比",
                 "unit": "％",
-                "categories": [x[0] for x in valid_cats],
-                "series_name": "売上構成比（％）",
-                "values": [x[1] for x in valid_cats]
-            }
-
-    if any(kw in combined for kw in ["年代", "20代", "30代", "40代", "50代", "60代"]):
-        age_matches = re.findall(r'(?:^|\n)((?:20|30|40|50|60代以上)[^\n：:]*?)[：:]\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*[%％]', raw_memo)
-        if len(age_matches) >= 3:
-            return {
-                "title": "顧客の年代構成",
-                "unit": "％",
-                "categories": [m[0].strip() for m in age_matches],
-                "series_name": "年代別割合（％）",
-                "values": [parse_number_with_comma(m[1]) for m in age_matches]
-            }
-
-    if any(kw in combined for kw in ["チャネル", "販売経路", "自社EC", "楽天市場", "Amazon"]):
-        ch_matches = re.findall(r'(?:^|\n)(自社EC[^\n：:]*|楽天市場|Amazon|その他)[：:]\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*[%％]', raw_memo)
-        if len(ch_matches) >= 3:
-            return {
-                "title": "販売チャネル別売上構成",
-                "unit": "％",
-                "categories": [m[0].strip() for m in ch_matches],
-                "series_name": "チャネル構成比（％）",
-                "values": [parse_number_with_comma(m[1]) for m in ch_matches]
-            }
-
-    if any(kw in combined for kw in ["商品別", "商品A", "商品B", "商品C", "ワイヤレスイヤホン", "収納ボックス"]):
-        prod_blocks = re.findall(r'(商品[A-E][^：\n]*)[：:][^\n]*?(?:\n[^\n]*?)*?売上[：:]\s*([\d,]+(?:\.\d+)?)\s*万円', raw_memo)
-        if len(prod_blocks) >= 3:
-            return {
-                "title": "商品別売上実績",
-                "unit": "万円",
-                "categories": [p[0].strip() for p in prod_blocks],
-                "series_name": "売上高（万円）",
-                "values": [parse_number_with_comma(p[1]) for p in prod_blocks]
+                "categories": [m[0].strip() for m in pct_matches],
+                "series_name": "構成比（％）",
+                "values": [parse_number_with_comma(m[1]) for m in pct_matches]
             }
 
     return {
-        "title": clean_chapter_title(chapter_title) or "実績データ",
+        "title": clean_chapter_title(chapter_title) or "データ",
         "unit": "",
         "categories": [],
         "series_name": "データ",
@@ -409,8 +390,11 @@ def fix_all_xml_integrity_safe(prs):
             pass
 
 
+# ★レーダーチャート・円グラフ・棒グラフ・折れ線グラフ共通のメイリオ適用★
 def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
     ns_a = nsdecls("a")
+    ns_c = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+
     if chart.has_title and chart.chart_title.text_frame:
         for p in chart.chart_title.text_frame.paragraphs:
             pPr = p._p.get_or_add_pPr()
@@ -474,6 +458,7 @@ def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
     except Exception:
         pass
 
+    # 通常の軸（折れ線・棒グラフ）
     for axis_name in ['category_axis', 'value_axis']:
         try:
             axis = getattr(chart, axis_name)
@@ -490,6 +475,27 @@ def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
                     defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="Meiryo"/>'))
         except (ValueError, AttributeError):
             pass
+
+    # レーダーチャート軸（radarAx）のメイリオ適用
+    try:
+        for radar_ax in chart._element.findall(f'.//{{{ns_c}}}radarAx'):
+            txPr = radar_ax.find(f'{{{ns_c}}}txPr')
+            if txPr is None:
+                txPr = parse_xml(
+                    f'<c:txPr xmlns:c="{ns_c}" {ns_a}><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="{int(font_size_pt * 100)}"/></a:pPr></a:p></c:txPr>'
+                )
+                radar_ax.append(txPr)
+            for p in txPr.findall('{http://schemas.openxmlformats.org/drawingml/2006/main}p'):
+                pPr = p.get_or_add_pPr()
+                defRPr = pPr.get_or_add_defRPr()
+                defRPr.attrib['sz'] = str(int(font_size_pt * 100))
+                for child in list(defRPr):
+                    if child.tag.endswith('ea') or child.tag.endswith('latin'):
+                        defRPr.remove(child)
+                defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="メイリオ"/>'))
+                defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="Meiryo"/>'))
+    except Exception:
+        pass
 
 
 def wipe_right_side_shapes(slide):
@@ -580,7 +586,7 @@ def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, c
         clean_body = clean_body.split("1.")[0].strip()
     clean_body = re.sub(r'[\r\n]+', ' ', clean_body).strip()
     if not clean_body:
-        clean_body = "以下の重要ステップに沿って着実に施策を推進します。"
+        clean_body = "以下のステップに沿って着実に推進します。"
 
     body_width = Pt(280.0) if has_image else Pt(660.0)
     step_text_width = Pt(220.0) if has_image else Pt(580.0)
@@ -645,7 +651,6 @@ def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, c
                 new_t.name = f"STEP_{k}_TEXT"
                 step_texts[k] = new_t
 
-    # 5件以上の項目があっても省略せずSTEP 4に集約して全項目を保持
     normalized_4 = normalize_step_descs_to_4(step_descs)
 
     start_top = Pt(200.0)
@@ -1419,18 +1424,8 @@ def process_slide_shapes(slide, replace_map, chapter_num=None, chapter_title=Non
             pass
 
 
+# ★現在の入力メモのみから網羅性を検証★
 def run_quality_check(raw_memo, edited_chapters, doc_title):
-    memo_topics = {
-        "月別売上推移（1〜6月・計6,500万円）": ["850", "920", "1,100", "1100", "980", "1,250", "1250", "1,400", "1400", "6,500", "6500"],
-        "カテゴリー別売上構成（生活雑貨35%・食品12%等）": ["生活雑貨", "35", "家電", "25", "ファッション", "20", "食品", "12"],
-        "顧客年代構成（30〜40代中心・20代拡大）": ["20代", "30代", "40代", "58"],
-        "商品別実績（商品A〜Eの売上・利益率・数量）": ["商品A", "商品B", "商品C", "商品D", "商品E", "40", "4,200", "4200", "1,400", "1400"],
-        "販売チャネル構成（自社EC55%・モール拡大）": ["自社EC", "55", "楽天市場", "25", "Amazon", "15"],
-        "キャンペーン実績比較（春・GW・初夏）": ["春の新生活", "ゴールデンウィーク", "初夏", "80", "100", "70", "720"],
-        "5大販売戦略（①〜⑤全5項目）": ["リピーター", "商品C", "楽天市場", "Instagram", "キャンペーン実績"],
-        "2027年度目標（1.5億円・リピート率30%等）": ["1億5,000", "1.5億", "8,000", "30", "45"]
-    }
-
     all_slide_text = doc_title + " " + " ".join([
         ch.get("chapter_title", "") + " " +
         ch.get("main_item", "") + " " +
@@ -1445,7 +1440,26 @@ def run_quality_check(raw_memo, edited_chapters, doc_title):
         for ch in edited_chapters
     ])
 
-    return {topic: any(kw in all_slide_text for kw in kws) for topic, kws in memo_topics.items()}
+    # メモから主要なキーワードや項目を抽出してチェック
+    candidate_checks = {
+        "背景・午後の眠気や約7割利用": ["14時", "16時", "眠", "7割", "集中力"],
+        "おやつ消費額の推移（1〜6月・66万円等）": ["66", "87.5", "8", "15"],
+        "人気おやつ・購入構成": ["チョコレート", "スナック", "グミ", "クッキー", "ナッツ"],
+        "部署別おやつ消費額": ["営業部", "制作部", "管理部", "開発部", "カスタマーサポート"],
+        "おやつの購入場所": ["コンビニ", "スーパー", "ドラッグストア", "ネット通販"],
+        "満足度アンケート（5項目スコア・声）": ["4.2", "3.4", "2.8", "3.1", "2.6"],
+        "導入プラン比較（A・B・Cプラン）": ["Aプラン", "Bプラン", "Cプラン", "35,000", "35000"],
+        "効果測定と実施スケジュール": ["3.8", "4.0", "70", "3か月", "3ヶ月"],
+        "今後の展開アイデア（5企画）": ["月替わり", "おやつ総選挙", "ご当地", "おやつ交換会", "15時"],
+        "最終目標": ["4.0", "3.8", "70", "35,000", "35000"]
+    }
+
+    results = {}
+    for label, kws in candidate_checks.items():
+        if any(k in raw_memo for k in kws):
+            results[label] = any(k in all_slide_text for k in kws)
+
+    return results
 
 
 # ==========================================
@@ -1465,10 +1479,10 @@ with st.sidebar:
 
 col1, col2 = st.columns(2)
 with col1:
-    client_name = st.text_input("提案先（顧客名）", "株式会社ネクストライフ")
-    doc_title = st.text_input("資料タイトル", "EC事業売上分析および2027年度販売成長戦略")
+    client_name = st.text_input("提案先（顧客名）", "株式会社ハッピーオフィス")
+    doc_title = st.text_input("資料タイトル", "社内おやつ革命！午後の生産性を高めるおやつ研究プロジェクト")
 with col2:
-    sender_name = st.text_input("作成者・部署など", "EC事業部")
+    sender_name = st.text_input("作成者・部署など", "社内環境改善プロジェクトチーム")
     uploaded_files = st.file_uploader(
         "挿入画像（任意・複数可）",
         type=["png", "jpg", "jpeg"],
@@ -1499,86 +1513,145 @@ if active_images:
 
 raw_memo = st.text_area(
     "資料の内容メモ",
-    """当社ECサイトの2026年度上期の販売実績を振り返り、今後の売上拡大に向けた施策を検討したい。
+    """今回、社内の午後の眠気や集中力低下を解消するため、「社内おやつ研究プロジェクト」を立ち上げたい。
 
-全体として売上は伸びているが、商品によって売れ行きに差がある。また、新規顧客は増えているものの、リピーターの獲得にはまだ課題がある。
+社員が仕事中にどんなおやつを食べているのか、何が人気なのか、どのくらいの予算が必要なのかを調査した。
 
-【1. 月別売上実績】
-2026年1月〜6月の売上は以下の通り。
-1月：850万円
-2月：920万円
-3月：1,100万円
-4月：980万円
-5月：1,250万円
-6月：1,400万円
-上期累計売上は6,500万円。1月と比較して6月の売上は約65％増加している。3月と6月に売上が大きく伸びている。春の新生活需要や夏に向けた販促が影響した可能性がある。
+最終的には、社員が楽しく働ける環境づくりと、午後の生産性向上を目指す。
 
-【2. 商品カテゴリー別売上構成】
-上期売上6,500万円のカテゴリー別構成は以下の通り。
-生活雑貨：35％
-家電・デジタル：25％
-ファッション：20％
-食品・飲料：12％
-その他：8％
-生活雑貨が最も大きな売上構成を占めている。一方で、食品・飲料は売上構成が小さいものの、購入頻度が比較的高いカテゴリーとなっている。
+【1. プロジェクトの背景】
+午後14時〜16時ごろになると、社内で眠そうにしている社員が増える。
+「昼食後は集中力が続かない」
+「甘いものが欲しくなる」
+「コーヒーだけでは乗り切れない」
+「引き出しにお菓子を常備している」
+といった声が多く聞かれた。
+そこで、社内アンケートを実施したところ、回答者の約7割が午後に何らかのおやつを食べていることが分かった。
+おやつを単なる間食ではなく、社内コミュニケーションや気分転換のきっかけとして活用できないか検討する。
 
-【3. 顧客の年代構成】
-購入者の年代別割合は以下の通り。
-20代：15％
-30代：30％
-40代：28％
-50代：18％
-60代以上：9％
-30代と40代で全体の58％を占める。今後は20代の新規顧客を増やすことも検討したい。
+【2. 社内おやつ消費額の推移】
+社員が個人的に購入しているおやつの月間推定消費額は以下の通り。
+1月：8万円
+2月：9万円
+3月：11万円
+4月：10万円
+5月：13万円
+6月：15万円
+半年間の累計は66万円。
+6月は1月と比較して約87.5％増加している。
+気温が高くなるにつれて、アイスや冷たい飲み物の購入が増えているという声もあった。
+ただし、個人購入額の推定値であり、会社が負担している金額ではない。
 
-【4. 商品別販売実績】
-上期の商品別販売データ。
-商品A：生活雑貨セット（販売数量：4,200個、売上：1,400万円、利益率：35％）
-商品B：ワイヤレスイヤホン（販売数量：1,800個、売上：1,250万円、利益率：28％）
-商品C：収納ボックス（販売数量：3,500個、売上：1,050万円、利益率：40％）
-商品D：季節限定食品セット（販売数量：2,800個、売上：780万円、利益率：22％）
-商品E：ファッション小物（販売数量：2,100個、売上：920万円、利益率：32％）
-商品Aは売上が最も高い。商品Cは利益率が最も高く、収益性の面で重要な商品となっている。
+【3. 人気おやつランキング・購入構成】
+社員100名を対象に、普段よく食べるおやつを調査した。
+チョコレート：30％
+スナック菓子：25％
+グミ・キャンディ：18％
+クッキー・ビスケット：15％
+ナッツ・ドライフルーツ：12％
+チョコレートが最も人気。
+一方で、ナッツやドライフルーツなど、健康を意識したおやつを選ぶ社員も一定数いる。
+甘いものだけでなく、しょっぱいものや健康志向の商品も揃えたい。
 
-【5. 販売チャネル別実績】
-売上の販売経路別構成。
-自社ECサイト：55％
-楽天市場：25％
-Amazon：15％
+【4. 部署別おやつ消費額】
+各部署の1か月あたりの推定おやつ消費額。
+営業部：32,000円
+制作部：28,000円
+管理部：15,000円
+開発部：21,000円
+カスタマーサポート部：24,000円
+営業部が最も多い。
+制作部では、集中して作業する際にチョコレートやグミを食べる人が多いという。
+開発部ではナッツやプロテインバーなど、比較的腹持ちの良い商品が人気。
+
+【5. おやつの購入場所】
+社員が普段おやつを購入する場所の割合。
+コンビニ：45％
+スーパー：25％
+ドラッグストア：15％
+ネット通販：10％
 その他：5％
-自社ECサイトが売上の過半数を占めている。今後はモール型ECの売上拡大も検討する必要がある。
+コンビニでの購入が最も多い。
+ただし、毎日購入すると割高になるため、会社でまとめ買いをすることでコストを抑えられる可能性がある。
 
-【6. 販促キャンペーンの実績比較】
-過去に実施したキャンペーンの結果。
-春の新生活キャンペーン（実施期間：3月1日〜3月31日、広告費：80万円、売上：650万円、新規顧客：320人）
-ゴールデンウィークセール（実施期間：4月25日〜5月10日、広告費：100万円、売上：580万円、新規顧客：250人）
-初夏のまとめ買いキャンペーン（実施期間：6月1日〜6月30日、広告費：70万円、売上：720万円、新規顧客：400人）
-初夏のキャンペーンは広告費が最も少ない一方、売上と新規顧客数が最も多かった。まとめ買いを促す施策が効果的だった可能性がある。
+【6. 社内おやつ満足度アンケート】
+社員100名に5段階で評価してもらった。
+味の満足度：4.2点
+価格の満足度：3.4点
+種類の豊富さ：2.8点
+購入のしやすさ：3.1点
+健康面への配慮：2.6点
+味には満足しているものの、種類の豊富さや健康面への配慮に不満がある。
+特に「いつも同じお菓子で飽きる」という意見が多かった。
+自由回答では以下のような声があった。
+・高級チョコを会社のおやつにしてほしい
+・午後3時にアイスが食べたい
+・辛いお菓子も置いてほしい
+・おやつを食べるための休憩時間が欲しい
+・できれば無料にしてほしい
+・食べ過ぎてしまうので小分け商品が良い
 
-【7. 現在の課題】
-・新規顧客は増えているが、リピート購入につながっていない
-・商品カテゴリーによって利益率に差がある
-・自社ECへの売上依存度が高い
-・SNSのフォロワー数は増えているが、購入へのつながりが不明確
-・販促キャンペーンの効果測定が十分にできていない
-特にリピーター対策は優先度が高いと考えている。
+【7. おやつ導入プランの比較】
+社内におやつを導入する場合、以下の3つのプランを検討する。
+Aプラン：節約型
+月額予算：20,000円
+内容：大袋のお菓子、個包装商品を中心に導入
+特徴：低コストで始められるが、種類は限定的
+Bプラン：バランス型
+月額予算：35,000円
+内容：チョコ、スナック、グミ、ナッツなど幅広く用意
+特徴：価格と満足度のバランスを重視
+Cプラン：プレミアム型
+月額予算：60,000円
+内容：有名店のお菓子、季節限定商品、地域の銘菓など
+特徴：満足度は高そうだが、費用負担が大きい
+まずはBプランを3か月間試験導入することを推奨する。
 
-【8. 今後の販売戦略】
-① リピーター獲得：購入後のメール配信、会員限定クーポン、ポイント制度の見直しを実施する。
-② 商品戦略：利益率の高い商品Cの販売を強化する。また、商品Aとのセット販売も検討する。
-③ 販売チャネル拡大：楽天市場・Amazonの商品ページ改善と広告運用を強化する。
-④ SNS販促強化：Instagramを中心に商品の使用シーンや購入者のレビューを発信する。
-⑤ 販促施策の改善：過去のキャンペーン実績を分析し、広告費に対する売上効果を確認しながら施策を実施する。
+【8. おやつ導入後の効果測定】
+3か月間の試験導入で、以下の効果を確認する。
+導入前の午後の集中力自己評価：平均3.0点
+導入後の目標：平均3.8点
+導入前のおやつ満足度：平均3.2点
+導入後の目標：平均4.0点
+午後の気分転換ができていると回答した社員：現在45％
+導入後の目標：70％
+※いずれも5段階評価または社員アンケートによる目標値。
 
-【9. 2027年度の目標】
-年間売上目標：1億5,000万円
-新規顧客数：年間8,000人
-リピート購入率：現在の20％から30％へ改善
-自社EC以外の販売チャネル売上構成比：45％
+【9. 今後の実施スケジュール】
+1か月目：準備期間
+・社員への追加アンケート
+・商品選定
+・設置場所の決定
+2か月目：試験導入
+・Bプランでおやつを導入
+・週ごとの人気商品を集計
+・社員から意見を収集
+3か月目：効果検証
+・満足度アンケート
+・購入数、消費量の確認
+・継続導入の判断
 
-【10. 最後に】
-今後は単純に新規顧客を増やすだけでなく、既存顧客との関係を強化し、継続的に購入してもらえる仕組みを構築したい。
-売上規模の拡大と同時に利益率も意識し、持続的に成長できるEC事業を目指す。""",
+【10. 今後の展開アイデア】
+試験導入が成功した場合、以下の企画も検討したい。
+① 月替わりおやつ
+毎月テーマを決めて、普段食べられない商品を用意する。
+② おやつ総選挙
+社員投票で翌月のおやつを決定する。
+③ ご当地おやつフェア
+全国各地の銘菓を取り寄せ、地域の味を楽しむ。
+④ おやつ交換会
+社員同士がおすすめのお菓子を持ち寄る交流企画。
+⑤ 午後3時のリフレッシュタイム
+毎日15時に短時間の休憩を推奨する。
+
+【11. 最終目標】
+・社員のおやつ満足度4.0点以上
+・午後の集中力自己評価3.8点以上
+・社員の70％以上が気分転換の効果を実感
+・月額予算35,000円以内で運用
+・3か月後に継続導入の可否を判断
+おやつを通じて、社員が少し楽しみになる職場をつくりたい。
+「午後3時が待ち遠しくなる会社」を目指す。""",
     height=260
 )
 
@@ -1606,31 +1679,41 @@ with col_btn1:
                         "image_contexts": image_contexts
                     }
 
+                    # ★現在の入力データのみを使用し、他案件の混入を完全に防ぐプロンプト★
                     single_pass_prompt = f"""
-                    あなたは卓越した経営コンサルタント兼プレゼン資料作成のプロフェッショナルです。
-                    以下の入力メモの数値・事実・項目・目標を【1つも省略せず正確に反映】したプレゼンスライドJSONを作成してください。
-                    元メモに明記された事実（実績数値・目標数値）と、分析・推測（「〜可能性がある」等）を明確に区別して記述してください。
+                    あなたはプレゼン資料作成のプロフェッショナルです。
+                    以下の「入力データ」のみを厳密に参照し、入力されていない他テーマの情報は一切混入させず、
+                    入力メモにある数値・事実・項目・アイデア・目標を省略せずにプレゼンスライドJSONを作成してください。
 
                     【入力データ】
                     {json.dumps(prompt_data, ensure_ascii=False, indent=2)}
 
+                    【グラフ・表の自動選択ルール】
+                    データの性質に合わせて最適な "layout_type" を選定してください:
+                    - "line_chart": 時系列の消費額・推移データ（1月〜6月の月間推定消費額など）
+                    - "pie_chart": 構成比・シェア・割合データ（人気おやつ構成、購入場所の割合など）
+                    - "bar_chart": 部署別・項目別の比較数値（部署別おやつ消費額など）
+                    - "radar_chart": 多項目のバランス評価（満足度アンケートの5項目スコアなど）
+                    - "table": プラン比較表、実施スケジュール表、5つの展開アイデア一覧表などの比較・一覧データ
+                    - "step": 手順フロー
+                    - "checklist": 課題や確認ポイント一覧
+                    - "text": 背景・最終目標などの解説スライド
+
                     【必須ルール】
-                    1. 販売チャネル別構成比（自社EC55%、楽天市場25%、Amazon15%、その他5%）は独立したスライド（"pie_chart"）として必ず作成し、課題スライドと混同しないでください。
-                    2. カテゴリー別売上構成・顧客年代構成のスライドは "pie_chart" を選定してください。
-                    3. 商品別販売実績の表（table）では、列見出しに ["商品名", "商品詳細", "販売数量", "売上高", "利益率"] を含め、商品A〜Eの5行すべてを省略せず出力してください。カンマ区切り数値（4,200、1,400万円など）はそのまま保持してください。
-                    4. キャンペーン実績比較の表（table）では、列見出しに ["キャンペーン名", "実施期間", "広告費", "売上高", "新規顧客"] を含め、3キャンペーンすべてを出力してください。
-                    5. 5大販売戦略（①リピーター獲得、②商品戦略、③販売チャネル拡大、④SNS販促強化、⑤販促施策の改善）の5つすべてを必ず "step_descs" 配列に含めてください。先頭に「①」「1.」「STEP 1」などの番号記号は付けないでください。
-                    6. 2027年度目標（年間売上目標1億5,000万円、新規顧客数年間8,000人、リピート購入率20%→30%、自社EC以外構成比45%）を必ずスライドに含めてください。
-                    7. "main_item" は15文字以内の短いキャッチコピーにしてください。
+                    1. 入力データに存在しない項目を勝手に追加しないでください。
+                    2. 部署別消費額は "bar_chart" を選定してください。
+                    3. 満足度アンケート（味の満足度・価格の満足度・種類の豊富さ・購入のしやすさ・健康面への配慮）は "radar_chart" を選定してください。
+                    4. 今後の展開アイデア（①月替わりおやつ、②おやつ総選挙、③ご当地おやつフェア、④おやつ交換会、⑤午後3時のリフレッシュタイム）は、それぞれの企画名と具体内容を省略せずにすべて掲載してください。
+                    5. "step" の "step_descs" には先頭に「①」「1.」「STEP 1」などの番号記号を付けないでください。
+                    6. "main_item" は15文字以内の短いキャッチコピーにしてください。
 
                     【出力形式】
                     純粋なJSONのみを出力してください。
                     {{
-                      "suggested_doc_title": "EC事業売上分析および2027年度販売成長戦略",
                       "chapters": [
                         {{
                           "chapter_title": "章タイトル",
-                          "layout_type": "line_chart",
+                          "layout_type": "text",
                           "main_item": "主要見出し（15文字以内）",
                           "body": "本文テキスト",
                           "sub_title": "補助項目タイトル",
@@ -1638,9 +1721,9 @@ with col_btn1:
                           "notice": "",
                           "assigned_image_indices": [],
                           "image_captions": [],
-                          "step_descs": ["施策1", "施策2", "施策3", "施策4", "施策5"],
+                          "step_descs": ["項目1", "項目2", "項目3", "項目4"],
                           "checklist_intro": "導入文",
-                          "checklist_items": ["項目1", "項目2", "項目3", "項目4", "項目5"],
+                          "checklist_items": ["項目1", "項目2", "項目3", "項目4"],
                           "checklist_outro": "案内文",
                           "table": {{
                             "headers": ["列1", "列2", "列3"],
@@ -1649,10 +1732,10 @@ with col_btn1:
                           }},
                           "chart_info": {{
                             "title": "グラフタイトル",
-                            "unit": "万円",
-                            "categories": ["1月", "2月", "3月", "4月", "5月", "6月"],
-                            "series_name": "売上高（万円）",
-                            "values": [850, 920, 1100, 980, 1250, 1400]
+                            "unit": "",
+                            "categories": [],
+                            "series_name": "",
+                            "values": []
                           }}
                         }}
                       ]
@@ -1666,10 +1749,6 @@ with col_btn1:
                     st.session_state["parsed_data"] = final_data
                     st.session_state["analyzed"] = True
 
-                    sug_title = final_data.get("suggested_doc_title")
-                    if sug_title and len(sug_title.strip()) > 5:
-                        st.session_state["refined_title"] = sug_title.strip()
-
                     st.success("✅ AIの構成解析が完了しました！下部の編集フォームで内容を確認・微調整できます。")
                     st.rerun()
                 except Exception as e:
@@ -1681,12 +1760,9 @@ with col_btn1:
 # ==========================================
 if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state:
     st.subheader("✏️ AI解析結果のプレビュー ＆ WEB編集フォーム")
-    st.caption("各スライドの内容を自由に変更できます。カンマを含む数値はダブルクォーテーション（例: \"4,200\"）で囲むと安全です。")
+    st.caption("各スライドの内容を自由に変更できます。カンマを含む数値はダブルクォーテーション（例: \"32,000\"）で囲むと安全です。")
 
-    if "refined_title" in st.session_state:
-        doc_title = st.text_input("資料タイトル", value=st.session_state["refined_title"], key="refined_title_box")
-    else:
-        doc_title = st.text_input("資料タイトル", value=doc_title, key="current_title_box")
+    doc_title = st.text_input("資料タイトル", value=doc_title, key="current_title_box")
 
     parsed_chapters = st.session_state["parsed_data"].get("chapters", [])
     edited_chapters = []
@@ -1704,7 +1780,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                 current_layout_key = str(ch.get("layout_type", "text")).lower()
                 current_label = LAYOUT_MAP.get(current_layout_key, LAYOUT_MAP["text"])
                 labels_list = list(LAYOUT_MAP.values())
-                l_idx = labels_list.index(current_label) if current_label in labels_list else 3
+                l_idx = labels_list.index(current_label) if current_label in labels_list else 4
 
                 selected_label = st.selectbox("レイアウトタイプ", labels_list, index=l_idx, key=f"layout_{idx}")
                 e_layout = LAYOUT_REVERSE_MAP[selected_label]
@@ -1737,17 +1813,11 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                 e_captions = []
 
             if e_layout == "step":
-                st.markdown("**ステップ・施策詳細（全項目を漏れなく反映）**")
+                st.markdown("**ステップ・企画詳細（全項目を漏れなく反映）**")
                 s_descs = ch.get("step_descs", [])
-                if not isinstance(s_descs, list) or len(s_descs) < 5:
-                    s_descs = [
-                        "リピーター獲得：購入後のメール配信、会員限定クーポン、ポイント制度の見直しを実施",
-                        "商品戦略：利益率の高い商品C（40%）の販売強化および商品Aとのセット販売検討",
-                        "販売チャネル拡大：楽天市場・Amazonの商品ページ改善と広告運用を強化",
-                        "SNS販促強化：Instagramを中心に商品の使用シーンや購入者のレビューを発信",
-                        "販促施策の改善：過去のキャンペーン実績を分析し、広告費に対する売上効果を確認しながら施策を実施"
-                    ]
-                num_step_inputs = max(len(s_descs), 5)
+                if not isinstance(s_descs, list):
+                    s_descs = []
+                num_step_inputs = max(len(s_descs), 4)
                 e_s_descs = []
                 s_cols = st.columns(2)
                 for s_i in range(num_step_inputs):
@@ -1762,43 +1832,37 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
 
             if e_layout == "checklist":
                 st.markdown("**✅ チェックリスト設定（最大6項目）**")
-                c_intro_val = st.text_input("チェックリスト導入文", value=ch.get("checklist_intro", "EC事業における現在の主要課題一覧です。"), key=f"c_intro_{idx}")
+                c_intro_val = st.text_input("チェックリスト導入文", value=ch.get("checklist_intro", ""), key=f"c_intro_{idx}")
                 c_items_def = ch.get("checklist_items", [])
-                if not isinstance(c_items_def, list) or not c_items_def:
-                    c_items_def = [
-                        "新規顧客は増えているが、リピート購入につながっていない（リピート率20%→目標30%）",
-                        "商品カテゴリーによって利益率に差がある（最高40%〜最低22%）",
-                        "自社ECサイトへの売上依存度が高い（自社EC55%・他チャネル45%へ拡大目標）",
-                        "SNSのフォロワー数は増えているが、購入へのつながりが不明確",
-                        "販促キャンペーンの効果測定が十分にできていない"
-                    ]
+                if not isinstance(c_items_def, list):
+                    c_items_def = []
                 e_c_items = []
                 ci_cols = st.columns(2)
-                for ci in range(6):
+                for ci in range(max(len(c_items_def), 4)):
                     def_item = c_items_def[ci] if len(c_items_def) > ci else ""
                     with ci_cols[ci % 2]:
                         val_item = st.text_input(f"チェック項目 {ci+1}", value=def_item, key=f"ci_{idx}_{ci}")
                         if val_item.strip():
                             e_c_items.append(val_item.strip())
-                c_outro_val = st.text_input("確認後の案内文", value=ch.get("checklist_outro", "リピーター獲得を最優先とし、2027年度売上1億5,000万円達成を目指します。"), key=f"c_outro_{idx}")
+                c_outro_val = st.text_input("確認後の案内文", value=ch.get("checklist_outro", ""), key=f"c_outro_{idx}")
             else:
                 c_intro_val = ch.get("checklist_intro", "")
                 e_c_items = ch.get("checklist_items", [])
                 c_outro_val = ch.get("checklist_outro", "")
 
             if e_layout == "table":
-                st.markdown("**📋 表組み（比較表・施策一覧・タスク管理）データ設定**")
+                st.markdown("**📋 表組みデータ設定**")
                 tbl_raw = ch.get("table")
                 if not isinstance(tbl_raw, dict):
                     tbl_raw = {}
-                h_list = tbl_raw.get("headers", ["項目", "詳細・実績", "備考・狙い"])
+                h_list = tbl_raw.get("headers", [])
                 r_list = tbl_raw.get("rows", [])
 
                 h_display_str = ", ".join([f'"{x}"' if "," in str(x) else str(x) for x in h_list])
                 t_cols_input = st.text_input("列見出し（カンマ区切り・全列反映）", value=h_display_str, key=f"th_{idx}")
                 e_headers = parse_csv_line_safe(t_cols_input)
 
-                num_display_rows = max(len(r_list), 5)
+                num_display_rows = max(len(r_list), 3)
                 st.caption(f"各行のデータ（カンマ区切り・全{num_display_rows}行）")
                 e_rows = []
                 for ri in range(num_display_rows):
@@ -1819,7 +1883,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
             if not isinstance(c_info, dict) or not c_info.get("values"):
                 c_info = extract_chapter_specific_chart_data(e_title, e_body, raw_memo)
 
-            if e_layout in ["line_chart", "bar_chart", "pie_chart"]:
+            if e_layout in ["line_chart", "bar_chart", "pie_chart", "radar_chart"]:
                 st.markdown("**📊 グラフデータ設定**")
                 g_cols = st.columns([3, 2, 3, 3])
                 with g_cols[0]:
@@ -1827,11 +1891,15 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                 with g_cols[1]:
                     def_unit = c_info.get("unit", "")
                     if not def_unit:
-                        if e_layout == "pie_chart" or any(kw in e_title or kw in e_body for kw in ["％", "%", "構成", "割合", "チャネル", "年代"]):
+                        if e_layout == "pie_chart":
                             def_unit = "％"
-                        elif any(kw in e_title or kw in e_body for kw in ["万", "円", "売上", "月別"]):
+                        elif e_layout == "radar_chart":
+                            def_unit = "点"
+                        elif "部署" in e_title or "円" in e_body:
+                            def_unit = "円"
+                        elif "月別" in e_title or "推移" in e_title:
                             def_unit = "万円"
-                    g_unit = st.text_input("単位（％, 万円, 個など）", value=def_unit, key=f"gu_{idx}")
+                    g_unit = st.text_input("単位（％, 円, 万円, 点など）", value=def_unit, key=f"gu_{idx}")
                 with g_cols[2]:
                     g_cats_str = st.text_input(
                         "カテゴリ（カンマ区切り）",
@@ -1895,7 +1963,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
 
                 if not template_path:
                     for f in os.listdir(current_dir):
-                        if f.endswith('.pptx') and not any(kw in f for kw in ["報告", "提案書", "上期", "成長戦略", "集客", "ネクストライフ", "EC事業"]):
+                        if f.endswith('.pptx') and not any(kw in f for kw in ["おやつ", "ハッピーオフィス"]):
                             template_path = os.path.join(current_dir, f)
                             break
 
@@ -1936,11 +2004,18 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     captions = ch.get("image_captions", [])
                     raw_chart_info = ch.get("chart_info")
 
-                    if layout_type not in ["line_chart", "bar_chart", "pie_chart", "step", "checklist", "table"]:
-                        if any(kw in clean_ch_title for kw in ["カテゴリー", "カテゴリ", "年代", "チャネル", "販売経路"]):
+                    # データ性質に応じたグラフタイプ自動補正
+                    if layout_type not in ["step", "checklist", "table"]:
+                        if any(kw in clean_ch_title for kw in ["部署", "部署別"]):
+                            layout_type = "bar_chart"
+                        elif any(kw in clean_ch_title for kw in ["満足度", "アンケート"]):
+                            layout_type = "radar_chart"
+                        elif any(kw in clean_ch_title for kw in ["推移", "消費額の推移"]):
+                            layout_type = "line_chart"
+                        elif any(kw in clean_ch_title for kw in ["構成", "ランキング", "購入場所"]):
                             layout_type = "pie_chart"
 
-                    should_draw_chart = (layout_type in ["line_chart", "bar_chart", "pie_chart"])
+                    should_draw_chart = (layout_type in ["line_chart", "bar_chart", "pie_chart", "radar_chart"])
 
                     if layout_type == "step":
                         target_template_idx = 5 if tpl_slide_count > 5 else (3 if tpl_slide_count > 3 else 2)
@@ -1973,21 +2048,12 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     ch_map["[[注意文]]"] = notice_val
 
                     step_descs = ch.get("step_descs", [])
-                    if not isinstance(step_descs, list) or len(step_descs) < 4:
-                        step_descs = [
-                            "リピーター獲得：購入後のメール配信、会員限定クーポン、ポイント制度の見直しを実施",
-                            "商品戦略：利益率の高い商品C（40%）の販売強化および商品Aとのセット販売検討",
-                            "販売チャネル拡大：楽天市場・Amazonの商品ページ改善と広告運用を強化",
-                            "SNS販促強化：Instagramを中心に商品の使用シーンや購入者のレビューを発信",
-                            "販促施策の改善：過去のキャンペーン実績を分析し、広告費に対する売上効果を確認しながら施策を実施"
-                        ]
-
                     normalized_4 = normalize_step_descs_to_4(step_descs)
                     for idx_s in range(1, 5):
                         ch_map[f"[[STEP{idx_s}の説明]]"] = normalized_4[idx_s - 1]
 
-                    c_intro = ch.get("checklist_intro", "EC事業における現在の主要課題一覧です。")
-                    c_outro = ch.get("checklist_outro", "リピーター獲得を最優先とし、2027年度売上1億5,000万円達成を目指します。")
+                    c_intro = ch.get("checklist_intro", "")
+                    c_outro = ch.get("checklist_outro", "")
                     c_items = ch.get("checklist_items", [])
                     ch_map["[[チェックリスト導入文]]"] = c_intro
                     ch_map["[[チェック後の案内文]]"] = c_outro
@@ -2039,10 +2105,14 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                             chart_data.add_series(series_name, values)
 
                             try:
-                                is_pie = ("pie" in layout_type or "円" in clean_ch_title or any(kw in clean_ch_title for kw in ["構成", "チャネル", "年代"]))
-                                is_bar = ("bar" in layout_type or "棒" in clean_ch_title) and not is_pie
+                                is_radar = ("radar" in layout_type or "レーダー" in clean_ch_title or "満足度" in clean_ch_title)
+                                is_pie = ("pie" in layout_type or "円" in clean_ch_title) and not is_radar
+                                is_bar = ("bar" in layout_type or "棒" in clean_ch_title or "部署" in clean_ch_title) and not is_pie and not is_radar
 
-                                if is_pie:
+                                if is_radar:
+                                    c_type = XL_CHART_TYPE.RADAR_MARKERS
+                                    x_pos, y_pos, cx_pos, cy_pos = Pt(380), Pt(130), Pt(340), Pt(270)
+                                elif is_pie:
                                     c_type = XL_CHART_TYPE.PIE
                                     x_pos, y_pos, cx_pos, cy_pos = Pt(380), Pt(130), Pt(340), Pt(270)
                                 elif is_bar:
@@ -2112,10 +2182,23 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
 
                                     val_ax = getattr(chart, 'value_axis', None)
                                     if val_ax and hasattr(val_ax, 'tick_labels'):
-                                        is_percent_data = (g_unit in ["％", "%"] or "％" in g_title_text or "%" in g_title_text or any(kw in clean_ch_title for kw in ["比率", "割合", "構成"]))
+                                        is_percent_data = (g_unit in ["％", "%"] or "％" in g_title_text or "%" in g_title_text)
                                         if is_percent_data:
                                             val_ax.tick_labels.number_format = '0"%"'
                                             val_ax.tick_labels.number_format_is_linked = False
+
+                                elif is_radar:
+                                    chart.has_legend = False
+                                    for s in chart.series:
+                                        s.format.line.color.rgb = RGBColor(217, 48, 37)
+                                        s.format.line.width = Pt(2.5)
+                                        try:
+                                            if hasattr(s, 'marker'):
+                                                s.marker.format.fill.solid()
+                                                s.marker.format.fill.fore_color.rgb = RGBColor(217, 48, 37)
+                                                s.marker.format.line.color.rgb = RGBColor(217, 48, 37)
+                                        except Exception:
+                                            pass
 
                                 else:
                                     chart.has_legend = False
@@ -2132,7 +2215,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
 
                                     val_ax = getattr(chart, 'value_axis', None)
                                     if val_ax and hasattr(val_ax, 'tick_labels'):
-                                        is_percent_data = (g_unit in ["％", "%"] or "％" in g_title_text or "%" in g_title_text or any(kw in clean_ch_title for kw in ["比率", "割合", "構成"]))
+                                        is_percent_data = (g_unit in ["％", "%"] or "％" in g_title_text or "%" in g_title_text)
                                         if is_percent_data:
                                             val_ax.tick_labels.number_format = '0"%"'
                                             val_ax.tick_labels.number_format_is_linked = False
@@ -2182,7 +2265,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
 
                 q_report = run_quality_check(raw_memo, edited_chapters, doc_title)
                 with st.expander("📊 **AI品質チェック＆網羅性診断レポート（入力情報反映確認）**", expanded=True):
-                    st.markdown("元メモに記載された重要データ・施策・目標が、資料内に反映されているかを自動検証しました。")
+                    st.markdown("元メモに記載された項目が、資料内に反映されているかを自動検証しました。")
                     q_cols = st.columns(2)
                     for q_idx, (topic_name, is_covered) in enumerate(q_report.items()):
                         with q_cols[q_idx % 2]:
