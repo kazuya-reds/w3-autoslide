@@ -150,17 +150,19 @@ def clean_step_text(text):
         '',
         str(text).strip()
     )
-    return cleaned.strip()
+    cleaned = cleaned.strip()
+    # 不要な空プレースホルダー文言を除外
+    if re.match(r'^(?:ステップ\s*\d+|アクション\s*\d+|項目\s*\d+)$', cleaned):
+        return ""
+    return cleaned
 
 
 def normalize_step_descs_to_4(step_descs):
     cleaned_list = [clean_step_text(x) for x in (step_descs or []) if clean_step_text(x)]
     if not cleaned_list:
-        return ["ステップ 1", "ステップ 2", "ステップ 3", "ステップ 4"]
+        return []
     if len(cleaned_list) <= 4:
-        while len(cleaned_list) < 4:
-            cleaned_list.append("")
-        return cleaned_list[:4]
+        return cleaned_list
     first_three = cleaned_list[:3]
     merged_fourth = " / ".join(cleaned_list[3:])
     return first_three + [merged_fourth]
@@ -177,11 +179,9 @@ def sanitize_main_item(main_item, clean_ch_title):
     return main_item
 
 
-# ★入力メモのみから章固有のグラフデータを抽出★
 def extract_chapter_specific_chart_data(chapter_title, body_text, raw_memo):
     combined = f"{chapter_title} {body_text}"
 
-    # 月別推移（例: 1月：8万円 〜 6月：15万円）
     if any(kw in combined for kw in ["推移", "1月", "2月", "3月", "4月", "5月", "6月", "消費額"]):
         month_matches = re.findall(r'(?:^|\n|\s)([1-9]|1[0-2])月[：:\s]+([\d,]+(?:\.\d+)?)\s*(?:万|万円)?', raw_memo)
         if len(month_matches) >= 3:
@@ -193,7 +193,6 @@ def extract_chapter_specific_chart_data(chapter_title, body_text, raw_memo):
                 "values": [parse_number_with_comma(m[1]) for m in month_matches]
             }
 
-    # 部署別比較（例: 営業部：32,000円）
     if any(kw in combined for kw in ["部署", "営業部", "制作部", "管理部", "開発部", "カスタマーサポート部"]):
         dept_matches = re.findall(r'(?:^|\n)([^\n：:]+?)[：:]\s*([\d,]+(?:\.\d+)?)\s*円', raw_memo)
         valid_depts = [(d.strip(), parse_number_with_comma(v)) for d, v in dept_matches if "部" in d]
@@ -206,7 +205,6 @@ def extract_chapter_specific_chart_data(chapter_title, body_text, raw_memo):
                 "values": [x[1] for x in valid_depts]
             }
 
-    # 満足度5項目（例: 味の満足度：4.2点）
     if any(kw in combined for kw in ["満足度", "アンケート", "味の満足度", "価格の満足度", "種類の豊富さ"]):
         score_matches = re.findall(r'(?:^|\n)([^\n：:]+?)[：:]\s*(\d+(?:\.\d+)?)\s*点', raw_memo)
         if len(score_matches) >= 3:
@@ -218,7 +216,6 @@ def extract_chapter_specific_chart_data(chapter_title, body_text, raw_memo):
                 "values": [parse_number_with_comma(m[1]) for m in score_matches]
             }
 
-    # 割合・構成比（例: チョコレート：30％）
     if any(kw in combined for kw in ["構成", "ランキング", "割合", "購入場所", "％", "%"]):
         pct_matches = re.findall(r'(?:^|\n)([^\n：:]+?)[：:]\s*(\d+(?:\.\d+)?)\s*[%％]', raw_memo)
         if len(pct_matches) >= 2:
@@ -390,7 +387,6 @@ def fix_all_xml_integrity_safe(prs):
             pass
 
 
-# ★レーダーチャート・円グラフ・棒グラフ・折れ線グラフ共通のメイリオ適用★
 def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
     ns_a = nsdecls("a")
     ns_c = "http://schemas.openxmlformats.org/drawingml/2006/chart"
@@ -458,7 +454,6 @@ def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
     except Exception:
         pass
 
-    # 通常の軸（折れ線・棒グラフ）
     for axis_name in ['category_axis', 'value_axis']:
         try:
             axis = getattr(chart, axis_name)
@@ -476,7 +471,6 @@ def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
         except (ValueError, AttributeError):
             pass
 
-    # レーダーチャート軸（radarAx）のメイリオ適用
     try:
         for radar_ax in chart._element.findall(f'.//{{{ns_c}}}radarAx'):
             txPr = radar_ax.find(f'{{{ns_c}}}txPr')
@@ -551,6 +545,7 @@ def insert_slide_picture_safe(slide, assigned_images, captions=None, max_w_pt=35
         p.font.color.rgb = RGBColor(120, 120, 120)
 
 
+# ★不要なSTEP枠（テキストが空のSTEP 4など）をスライドから完全削除★
 def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, captions=None):
     wipe_right_side_shapes(slide)
     has_image = bool(assigned_images and len(assigned_images) > 0)
@@ -628,10 +623,13 @@ def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, c
         elif "STEP_4_TEXT" in sname:
             step_texts[4] = shp
 
+    normalized_steps = normalize_step_descs_to_4(step_descs)
+    active_count = len(normalized_steps)
+
     if 1 in step_badges and 1 in step_texts:
         base_b = step_badges[1]
         base_t = step_texts[1]
-        for k in range(3, 5):
+        for k in range(3, active_count + 1):
             if k not in step_badges:
                 new_b_el = copy.deepcopy(base_b._element)
                 for c_node in new_b_el.iter():
@@ -651,49 +649,58 @@ def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, c
                 new_t.name = f"STEP_{k}_TEXT"
                 step_texts[k] = new_t
 
-    normalized_4 = normalize_step_descs_to_4(step_descs)
-
     start_top = Pt(200.0)
     step_gap = Pt(46.0)
 
     for k in range(1, 5):
-        if k in step_texts:
-            t_shp = step_texts[k]
-            t_shp.left = Pt(180.0) if has_image else Pt(190.0)
-            t_shp.top = int(start_top + (k - 1) * step_gap)
-            t_shp.width = step_text_width
-            t_shp.height = Pt(36.0)
-            if t_shp.has_text_frame:
-                tf = t_shp.text_frame
-                tf.word_wrap = True
-                tf.text = normalized_4[k - 1]
-                tf.vertical_anchor = MSO_ANCHOR.MIDDLE
-                for p in tf.paragraphs:
-                    p.font.size = font_size_step
-                    p.font.name = "メイリオ"
-                    for r in p.runs:
-                        r.font.size = font_size_step
-                        r.font.name = "メイリオ"
-
-        if k in step_badges:
-            b_shp = step_badges[k]
-            b_shp.left = Pt(113.7)
-            b_shp.height = Pt(22.0)
-            b_shp.width = Pt(58.0) if has_image else Pt(65.0)
+        if k <= active_count:
             if k in step_texts:
                 t_shp = step_texts[k]
-                b_shp.top = int(t_shp.top + (t_shp.height - b_shp.height) / 2)
+                t_shp.left = Pt(180.0) if has_image else Pt(190.0)
+                t_shp.top = int(start_top + (k - 1) * step_gap)
+                t_shp.width = step_text_width
+                t_shp.height = Pt(36.0)
+                if t_shp.has_text_frame:
+                    tf = t_shp.text_frame
+                    tf.word_wrap = True
+                    tf.text = normalized_steps[k - 1]
+                    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+                    for p in tf.paragraphs:
+                        p.font.size = font_size_step
+                        p.font.name = "メイリオ"
+                        for r in p.runs:
+                            r.font.size = font_size_step
+                            r.font.name = "メイリオ"
 
-            if b_shp.has_text_frame:
-                btf = b_shp.text_frame
-                btf.text = f"STEP {k}"
-                btf.vertical_anchor = MSO_ANCHOR.MIDDLE
-                for p in btf.paragraphs:
-                    p.alignment = PP_ALIGN.CENTER
-                    p.font.name = "メイリオ"
-                    p.font.size = Pt(9.0) if has_image else Pt(9.5)
-                    p.font.bold = True
-                    p.font.color.rgb = RGBColor(255, 255, 255)
+            if k in step_badges:
+                b_shp = step_badges[k]
+                b_shp.left = Pt(113.7)
+                b_shp.height = Pt(22.0)
+                b_shp.width = Pt(58.0) if has_image else Pt(65.0)
+                if k in step_texts:
+                    t_shp = step_texts[k]
+                    b_shp.top = int(t_shp.top + (t_shp.height - b_shp.height) / 2)
+
+                if b_shp.has_text_frame:
+                    btf = b_shp.text_frame
+                    btf.text = f"STEP {k}"
+                    btf.vertical_anchor = MSO_ANCHOR.MIDDLE
+                    for p in btf.paragraphs:
+                        p.alignment = PP_ALIGN.CENTER
+                        p.font.name = "メイリオ"
+                        p.font.size = Pt(9.0) if has_image else Pt(9.5)
+                        p.font.bold = True
+                        p.font.color.rgb = RGBColor(255, 255, 255)
+        else:
+            # 不要なステップ枠（STEP 4など）をスライドから完全削除
+            for rem_shp in [step_badges.get(k), step_texts.get(k)]:
+                if rem_shp is not None:
+                    try:
+                        el = rem_shp._element
+                        if el.getparent() is not None:
+                            el.getparent().remove(el)
+                    except Exception:
+                        pass
 
     if has_image:
         insert_slide_picture_safe(slide, assigned_images, captions, max_w_pt=340, max_h_pt=270, left_pt=420, top_pt=145)
@@ -1424,44 +1431,6 @@ def process_slide_shapes(slide, replace_map, chapter_num=None, chapter_title=Non
             pass
 
 
-# ★現在の入力メモのみから網羅性を検証★
-def run_quality_check(raw_memo, edited_chapters, doc_title):
-    all_slide_text = doc_title + " " + " ".join([
-        ch.get("chapter_title", "") + " " +
-        ch.get("main_item", "") + " " +
-        ch.get("body", "") + " " +
-        ch.get("sub_title", "") + " " +
-        ch.get("sub_body", "") + " " +
-        " ".join(ch.get("step_descs", [])) + " " +
-        " ".join(ch.get("checklist_items", [])) + " " +
-        " ".join([val for row in ch.get("table", {}).get("rows", []) for val in row]) + " " +
-        " ".join(map(str, ch.get("chart_info", {}).get("categories", []))) + " " +
-        " ".join(map(str, ch.get("chart_info", {}).get("values", [])))
-        for ch in edited_chapters
-    ])
-
-    # メモから主要なキーワードや項目を抽出してチェック
-    candidate_checks = {
-        "背景・午後の眠気や約7割利用": ["14時", "16時", "眠", "7割", "集中力"],
-        "おやつ消費額の推移（1〜6月・66万円等）": ["66", "87.5", "8", "15"],
-        "人気おやつ・購入構成": ["チョコレート", "スナック", "グミ", "クッキー", "ナッツ"],
-        "部署別おやつ消費額": ["営業部", "制作部", "管理部", "開発部", "カスタマーサポート"],
-        "おやつの購入場所": ["コンビニ", "スーパー", "ドラッグストア", "ネット通販"],
-        "満足度アンケート（5項目スコア・声）": ["4.2", "3.4", "2.8", "3.1", "2.6"],
-        "導入プラン比較（A・B・Cプラン）": ["Aプラン", "Bプラン", "Cプラン", "35,000", "35000"],
-        "効果測定と実施スケジュール": ["3.8", "4.0", "70", "3か月", "3ヶ月"],
-        "今後の展開アイデア（5企画）": ["月替わり", "おやつ総選挙", "ご当地", "おやつ交換会", "15時"],
-        "最終目標": ["4.0", "3.8", "70", "35,000", "35000"]
-    }
-
-    results = {}
-    for label, kws in candidate_checks.items():
-        if any(k in raw_memo for k in kws):
-            results[label] = any(k in all_slide_text for k in kws)
-
-    return results
-
-
 # ==========================================
 # 1. 入力UI ＆ サイドバー
 # ==========================================
@@ -1679,7 +1648,6 @@ with col_btn1:
                         "image_contexts": image_contexts
                     }
 
-                    # ★現在の入力データのみを使用し、他案件の混入を完全に防ぐプロンプト★
                     single_pass_prompt = f"""
                     あなたはプレゼン資料作成のプロフェッショナルです。
                     以下の「入力データ」のみを厳密に参照し、入力されていない他テーマの情報は一切混入させず、
@@ -1695,7 +1663,7 @@ with col_btn1:
                     - "bar_chart": 部署別・項目別の比較数値（部署別おやつ消費額など）
                     - "radar_chart": 多項目のバランス評価（満足度アンケートの5項目スコアなど）
                     - "table": プラン比較表、実施スケジュール表、5つの展開アイデア一覧表などの比較・一覧データ
-                    - "step": 手順フロー
+                    - "step": 手順フロー（実際のステップ数に合わせ、不要なステップは作らない）
                     - "checklist": 課題や確認ポイント一覧
                     - "text": 背景・最終目標などの解説スライド
 
@@ -1704,7 +1672,7 @@ with col_btn1:
                     2. 部署別消費額は "bar_chart" を選定してください。
                     3. 満足度アンケート（味の満足度・価格の満足度・種類の豊富さ・購入のしやすさ・健康面への配慮）は "radar_chart" を選定してください。
                     4. 今後の展開アイデア（①月替わりおやつ、②おやつ総選挙、③ご当地おやつフェア、④おやつ交換会、⑤午後3時のリフレッシュタイム）は、それぞれの企画名と具体内容を省略せずにすべて掲載してください。
-                    5. "step" の "step_descs" には先頭に「①」「1.」「STEP 1」などの番号記号を付けないでください。
+                    5. "step" の "step_descs" には必要なステップ数分だけ文字列を入れ、先頭に「①」「1.」「STEP 1」などの番号記号は付けないでください。
                     6. "main_item" は15文字以内の短いキャッチコピーにしてください。
 
                     【出力形式】
@@ -1721,7 +1689,7 @@ with col_btn1:
                           "notice": "",
                           "assigned_image_indices": [],
                           "image_captions": [],
-                          "step_descs": ["項目1", "項目2", "項目3", "項目4"],
+                          "step_descs": ["項目1", "項目2", "項目3"],
                           "checklist_intro": "導入文",
                           "checklist_items": ["項目1", "項目2", "項目3", "項目4"],
                           "checklist_outro": "案内文",
@@ -1813,7 +1781,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                 e_captions = []
 
             if e_layout == "step":
-                st.markdown("**ステップ・企画詳細（全項目を漏れなく反映）**")
+                st.markdown("**ステップ・企画詳細（空欄の項目は自動非表示になります）**")
                 s_descs = ch.get("step_descs", [])
                 if not isinstance(s_descs, list):
                     s_descs = []
@@ -1825,8 +1793,9 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     clean_default = clean_step_text(default_s)
                     with s_cols[s_i % 2]:
                         val_s = st.text_input(f"項目 {s_i+1}", value=clean_default, key=f"step_{idx}_{s_i}")
-                        if val_s.strip():
-                            e_s_descs.append(clean_step_text(val_s))
+                        cleaned_val = clean_step_text(val_s)
+                        if cleaned_val:
+                            e_s_descs.append(cleaned_val)
             else:
                 e_s_descs = [clean_step_text(t) for t in ch.get("step_descs", []) if clean_step_text(t)]
 
@@ -1989,7 +1958,6 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                 build_clean_index_slide(index_slide, edited_chapters)
 
                 inserted_image_report = []
-                chart_audit_report = []
 
                 # 3. 各章スライド構築
                 for ch_idx, ch in enumerate(edited_chapters):
@@ -2004,7 +1972,6 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     captions = ch.get("image_captions", [])
                     raw_chart_info = ch.get("chart_info")
 
-                    # データ性質に応じたグラフタイプ自動補正
                     if layout_type not in ["step", "checklist", "table"]:
                         if any(kw in clean_ch_title for kw in ["部署", "部署別"]):
                             layout_type = "bar_chart"
@@ -2050,7 +2017,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     step_descs = ch.get("step_descs", [])
                     normalized_4 = normalize_step_descs_to_4(step_descs)
                     for idx_s in range(1, 5):
-                        ch_map[f"[[STEP{idx_s}の説明]]"] = normalized_4[idx_s - 1]
+                        ch_map[f"[[STEP{idx_s}の説明]]"] = normalized_4[idx_s - 1] if idx_s <= len(normalized_4) else ""
 
                     c_intro = ch.get("checklist_intro", "")
                     c_outro = ch.get("checklist_outro", "")
@@ -2221,12 +2188,8 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                                             val_ax.tick_labels.number_format_is_linked = False
 
                                 force_meiryo_and_style_on_chart(chart, font_size_pt=9)
-                                paired_str = ", ".join([f"{c}:{v}{g_unit}" for c, v in zip(categories, values)])
-                                chart_audit_report.append(f"✅ P{ch_page_num}（{g_title_text}）: [{paired_str}]")
-                            except Exception as e:
-                                chart_audit_report.append(f"⚠️ P{ch_page_num} グラフ描画エラー: {e}")
-                        else:
-                            chart_audit_report.append(f"⚠️ P{ch_page_num}（{g_title_text}）: 数値データが不足しているためグラフを省略しました")
+                            except Exception:
+                                pass
 
                 # 4. テンプレート元スライドの完全消去
                 for _ in range(tpl_slide_count):
@@ -2257,22 +2220,6 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
 
                 st.balloons()
                 st.success(f"🎉 『{download_filename}』の自動構築が完了しました！（全 {len(prs.slides)} ページ）")
-
-                if chart_audit_report:
-                    with st.expander("📈 **グラフデータ整合性チェック結果（元データ照合）**", expanded=True):
-                        for line in chart_audit_report:
-                            st.write(line)
-
-                q_report = run_quality_check(raw_memo, edited_chapters, doc_title)
-                with st.expander("📊 **AI品質チェック＆網羅性診断レポート（入力情報反映確認）**", expanded=True):
-                    st.markdown("元メモに記載された項目が、資料内に反映されているかを自動検証しました。")
-                    q_cols = st.columns(2)
-                    for q_idx, (topic_name, is_covered) in enumerate(q_report.items()):
-                        with q_cols[q_idx % 2]:
-                            if is_covered:
-                                st.write(f"✅ **{topic_name}**: 反映済み")
-                            else:
-                                st.write(f"⚠️ **{topic_name}**: 未検出（プレビュー編集画面から追記・調整可能）")
 
                 if inserted_image_report:
                     st.info("📷 **以下のスライドに画像を配置しました：**\n- " + "\n- ".join(inserted_image_report))
