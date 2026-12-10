@@ -34,7 +34,8 @@ RULES_CONFIG = {
         "sub_slate": "677482",        # #677482
         "stripe_even": "FFFFFF",      # #FFFFFF
         "stripe_odd": "E8ECEF",       # #E8ECEF
-        "border_light": "F7F8F9",     # #f7f8f9
+        "border_inner": "02182E",     # 表内の薄い背景部分の罫線（#02182e）
+        "border_outer": None,         # 表の外枠は不要
         "text_dark": (2, 24, 46),     # #02182e
         "text_white": (255, 255, 255),
         "text_muted": (120, 120, 120),
@@ -179,10 +180,19 @@ def clean_notice_text(text):
     return re.sub(r'^(?:[※\*\:\s]|注意[：:]|注[：:])+', '', str(text).strip())
 
 
+def strip_trailing_colon_lines(text):
+    if not text:
+        return ""
+    lines = str(text).splitlines()
+    cleaned_lines = [re.sub(r'[：:]+\s*$', '', ln) for ln in lines]
+    return "\n".join(cleaned_lines)
+
+
 def sanitize_text_empty_lines(text):
     if not text:
         return ""
-    return re.sub(r'\n{2,}', '\n', str(text).strip())
+    s = re.sub(r'\n{2,}', '\n', str(text).strip())
+    return strip_trailing_colon_lines(s).strip()
 
 
 def clean_chapter_title(title):
@@ -193,6 +203,7 @@ def clean_chapter_title(title):
         '',
         str(title).strip()
     )
+    res = re.sub(r'[：:]+\s*$', '', res)
     return res.strip()
 
 
@@ -204,7 +215,7 @@ def clean_step_text(text):
         '',
         str(text).strip()
     )
-    cleaned = cleaned.strip()
+    cleaned = re.sub(r'[：:]+\s*$', '', cleaned).strip()
     if re.match(r'^(?:ステップ\s*\d+|アクション\s*\d+|項目\s*\d+)$', cleaned):
         return ""
     return cleaned
@@ -225,8 +236,10 @@ def normalize_step_descs_to_4(step_descs):
 def sanitize_main_item(main_item, clean_ch_title):
     max_len = RULES_CONFIG["limits"]["main_item_max"]
     main_item = str(main_item).strip() if main_item else ""
+    main_item = re.sub(r'[：:]+\s*$', '', main_item).strip()
     if not main_item or len(main_item) > max_len or "。" in main_item or "、" in main_item:
         first_part = re.split(r'[。\n、,]', main_item)[0].strip()
+        first_part = re.sub(r'[：:]+\s*$', '', first_part).strip()
         if 2 <= len(first_part) <= max_len:
             main_item = first_part
         else:
@@ -238,30 +251,30 @@ def sanitize_main_item(main_item, clean_ch_title):
 def extract_chapter_specific_chart_data(chapter_title, body_text, raw_memo):
     combined = f"{chapter_title} {body_text}"
 
-    if any(kw in combined for kw in ["推移", "1月", "2月", "3月", "4月", "5月", "6月", "消費額"]):
-        month_matches = re.findall(r'(?:^|\n|\s)([1-9]|1[0-2])月[：:\s]+([\d,]+(?:\.\d+)?)\s*(?:万|万円)?', raw_memo)
+    if any(kw in combined for kw in ["推移", "1月", "2月", "3月", "4月", "5月", "6月", "件数"]):
+        month_matches = re.findall(r'(?:^|\n|\s)([1-9]|1[0-2])月[：:\s]+([\d,]+(?:\.\d+)?)\s*(?:件|万|万円)?', raw_memo)
         if len(month_matches) >= 3:
             return {
                 "title": "月別推移",
-                "unit": "万円",
+                "unit": "件",
                 "categories": [f"{m[0]}月" for m in month_matches],
-                "series_name": "月別推移",
+                "series_name": "月別件数",
                 "values": [parse_number_with_comma(m[1]) for m in month_matches]
             }
 
     if any(kw in combined for kw in ["部署", "営業部", "制作部", "管理部", "開発部", "カスタマーサポート部"]):
-        dept_matches = re.findall(r'(?:^|\n)([^\n：:]+?)[：:]\s*([\d,]+(?:\.\d+)?)\s*円', raw_memo)
+        dept_matches = re.findall(r'(?:^|\n)([^\n：:]+?)[：:]\s*([\d,]+(?:\.\d+)?)\s*件', raw_memo)
         valid_depts = [(d.strip(), parse_number_with_comma(v)) for d, v in dept_matches if "部" in d]
         if len(valid_depts) >= 2:
             return {
-                "title": "部署別消費額",
-                "unit": "円",
+                "title": "部署別件数",
+                "unit": "件",
                 "categories": [x[0] for x in valid_depts],
-                "series_name": "消費額（円）",
+                "series_name": "件数",
                 "values": [x[1] for x in valid_depts]
             }
 
-    if any(kw in combined for kw in ["満足度", "アンケート", "味の満足度", "価格の満足度", "種類の豊富さ"]):
+    if any(kw in combined for kw in ["満足度", "アンケート", "清潔さ", "収納スペース", "食品の管理ルール"]):
         score_matches = re.findall(r'(?:^|\n)([^\n：:]+?)[：:]\s*(\d+(?:\.\d+)?)\s*点', raw_memo)
         if len(score_matches) >= 3:
             return {
@@ -272,15 +285,16 @@ def extract_chapter_specific_chart_data(chapter_title, body_text, raw_memo):
                 "values": [parse_number_with_comma(m[1]) for m in score_matches]
             }
 
-    if any(kw in combined for kw in ["構成", "ランキング", "割合", "購入場所", "％", "%"]):
-        pct_matches = re.findall(r'(?:^|\n)([^\n：:]+?)[：:]\s*(\d+(?:\.\d+)?)\s*[%％]', raw_memo)
-        if len(pct_matches) >= 2:
+    if any(kw in combined for kw in ["内訳", "構成", "ランキング", "割合", "件"]):
+        cnt_matches = re.findall(r'(?:^|\n)([^\n：:]+?)[：:]\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*件', raw_memo)
+        filtered_cnt = [(c.strip(), parse_number_with_comma(v)) for c, v in cnt_matches if not re.match(r'^\d+月$', c.strip()) and "部" not in c]
+        if len(filtered_cnt) >= 2:
             return {
-                "title": clean_chapter_title(chapter_title) or "構成比",
-                "unit": "％",
-                "categories": [m[0].strip() for m in pct_matches],
-                "series_name": "構成比（％）",
-                "values": [parse_number_with_comma(m[1]) for m in pct_matches]
+                "title": clean_chapter_title(chapter_title) or "内訳",
+                "unit": "件",
+                "categories": [x[0] for x in filtered_cnt],
+                "series_name": "件数",
+                "values": [x[1] for x in filtered_cnt]
             }
 
     return {
@@ -590,15 +604,17 @@ def insert_slide_picture_safe(slide, assigned_images, captions=None, max_w_pt=35
     slide.shapes.add_picture(io.BytesIO(img_bytes), new_l, new_t, new_w, new_h)
 
     if captions and len(captions) > 0 and captions[0]:
-        tx_box = slide.shapes.add_textbox(new_l, new_t + new_h + Pt(6), new_w, Pt(22))
-        tf = tx_box.text_frame
-        tf.word_wrap = True
-        p = tf.paragraphs[0]
-        p.text = captions[0]
-        p.alignment = PP_ALIGN.CENTER
-        p.font.size = Pt(RULES_CONFIG["typography"]["note_pt"])
-        p.font.name = FONT_NAME
-        p.font.color.rgb = MUTED_RGB
+        cap_txt = re.sub(r'[：:]+\s*$', '', str(captions[0]).strip())
+        if cap_txt:
+            tx_box = slide.shapes.add_textbox(new_l, new_t + new_h + Pt(6), new_w, Pt(22))
+            tf = tx_box.text_frame
+            tf.word_wrap = True
+            p = tf.paragraphs[0]
+            p.text = cap_txt
+            p.alignment = PP_ALIGN.CENTER
+            p.font.size = Pt(RULES_CONFIG["typography"]["note_pt"])
+            p.font.name = FONT_NAME
+            p.font.color.rgb = MUTED_RGB
 
 
 def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, captions=None):
@@ -635,8 +651,9 @@ def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, c
     if "1." in clean_body:
         clean_body = clean_body.split("1.")[0].strip()
     clean_body = re.sub(r'[\r\n]+', ' ', clean_body).strip()
+    clean_body = re.sub(r'[：:]+\s*$', '', clean_body).strip()
     if not clean_body:
-        clean_body = "以下のステップに沿って着実に推進します。"
+        clean_body = "以下のステップに沿って着実に推進します"
 
     body_width = Pt(280.0) if has_image else Pt(660.0)
     step_text_width = Pt(220.0) if has_image else Pt(580.0)
@@ -813,6 +830,9 @@ def format_checklist_slide(slide, assigned_images=None, captions=None):
         intro_shape.left = Pt(113.7)
         intro_shape.top = Pt(150.0)
         intro_shape.width = content_w
+        if intro_shape.has_text_frame:
+            for p in intro_shape.text_frame.paragraphs:
+                p.text = re.sub(r'[：:]+\s*$', '', p.text)
 
     if box_shape:
         box_shape.left = Pt(113.7)
@@ -845,11 +865,15 @@ def format_checklist_slide(slide, assigned_images=None, captions=None):
         outro_shape.left = Pt(113.7)
         outro_shape.top = int(box_shape.top + box_shape.height + Pt(14.0))
         outro_shape.width = content_w
+        if outro_shape.has_text_frame:
+            for p in outro_shape.text_frame.paragraphs:
+                p.text = re.sub(r'[：:]+\s*$', '', p.text)
 
     if has_image:
         insert_slide_picture_safe(slide, assigned_images, captions, max_w_pt=340, max_h_pt=270, left_pt=430, top_pt=145)
 
 
+# ★表の外枠の罫線はなし、表内の薄い背景部分の罫線は #02182e ★
 def apply_clean_table_borders_and_stripes(table):
     ns_a = nsdecls("a")
     tbl_el = table._tbl
@@ -863,13 +887,10 @@ def apply_clean_table_borders_and_stripes(table):
         tblPr.attrib['bandRow'] = '1'
         tblPr.attrib['bandCol'] = '0'
 
-    header_bg = SLATE_HEX                                # #677482
-    row_even_bg = RULES_CONFIG["colors"]["stripe_even"]  # #FFFFFF
-    row_odd_bg = RULES_CONFIG["colors"]["stripe_odd"]    # #E8ECEF
-
-    border_header_sep = "FFFFFF"
-    border_gray = RULES_CONFIG["colors"]["border_light"] # #f7f8f9
-    border_emphasis = SLATE_HEX                          # #677482
+    header_bg = SLATE_HEX                                  # #677482
+    row_even_bg = RULES_CONFIG["colors"]["stripe_even"]    # #FFFFFF
+    row_odd_bg = RULES_CONFIG["colors"]["stripe_odd"]      # #E8ECEF
+    border_inner = RULES_CONFIG["colors"]["border_inner"]  # #02182e
 
     trs = tbl_el.findall('{http://schemas.openxmlformats.org/drawingml/2006/main}tr')
     num_rows = len(trs)
@@ -897,32 +918,47 @@ def apply_clean_table_borders_and_stripes(table):
                 tcPr.remove(child)
             tcPr.attrib['anchor'] = anchor_attr
 
-            l_clr = border_emphasis if is_first_col else (border_header_sep if is_header else border_gray)
-            tcPr.append(parse_xml(
-                f'<a:lnL {ns_a} w="12700" cap="flat" cmpd="sng" algn="ctr">'
-                f'<a:solidFill><a:srgbClr val="{l_clr}"/></a:solidFill><a:prstDash val="solid"/></a:lnL>'
-            ))
+            # 1. lnL（外枠左端は罫線なし、それ以外は #02182e）
+            if is_first_col:
+                tcPr.append(parse_xml(f'<a:lnL {ns_a} w="0"><a:noFill/></a:lnL>'))
+            else:
+                l_clr = "FFFFFF" if is_header else border_inner
+                tcPr.append(parse_xml(
+                    f'<a:lnL {ns_a} w="12700" cap="flat" cmpd="sng" algn="ctr">'
+                    f'<a:solidFill><a:srgbClr val="{l_clr}"/></a:solidFill><a:prstDash val="solid"/></a:lnL>'
+                ))
 
-            r_clr = border_emphasis if is_last_col else (border_header_sep if is_header else border_gray)
-            tcPr.append(parse_xml(
-                f'<a:lnR {ns_a} w="12700" cap="flat" cmpd="sng" algn="ctr">'
-                f'<a:solidFill><a:srgbClr val="{r_clr}"/></a:solidFill><a:prstDash val="solid"/></a:lnR>'
-            ))
+            # 2. lnR（外枠右端は罫線なし、それ以外は #02182e）
+            if is_last_col:
+                tcPr.append(parse_xml(f'<a:lnR {ns_a} w="0"><a:noFill/></a:lnR>'))
+            else:
+                r_clr = "FFFFFF" if is_header else border_inner
+                tcPr.append(parse_xml(
+                    f'<a:lnR {ns_a} w="12700" cap="flat" cmpd="sng" algn="ctr">'
+                    f'<a:solidFill><a:srgbClr val="{r_clr}"/></a:solidFill><a:prstDash val="solid"/></a:lnR>'
+                ))
 
-            t_clr = border_emphasis if (is_header or r_idx == 1) else border_gray
-            t_w = "19050" if r_idx == 1 else "12700"
-            tcPr.append(parse_xml(
-                f'<a:lnT {ns_a} w="{t_w}" cap="flat" cmpd="sng" algn="ctr">'
-                f'<a:solidFill><a:srgbClr val="{t_clr}"/></a:solidFill><a:prstDash val="solid"/></a:lnT>'
-            ))
+            # 3. lnT（最上段外枠は罫線なし、表内の行間は #02182e）
+            if is_header:
+                tcPr.append(parse_xml(f'<a:lnT {ns_a} w="0"><a:noFill/></a:lnT>'))
+            else:
+                t_w = "19050" if r_idx == 1 else "12700"
+                tcPr.append(parse_xml(
+                    f'<a:lnT {ns_a} w="{t_w}" cap="flat" cmpd="sng" algn="ctr">'
+                    f'<a:solidFill><a:srgbClr val="{border_inner}"/></a:solidFill><a:prstDash val="solid"/></a:lnT>'
+                ))
 
-            b_clr = border_emphasis if (is_header or is_last_row) else border_gray
-            b_w = "19050" if is_header else "12700"
-            tcPr.append(parse_xml(
-                f'<a:lnB {ns_a} w="{b_w}" cap="flat" cmpd="sng" algn="ctr">'
-                f'<a:solidFill><a:srgbClr val="{b_clr}"/></a:solidFill><a:prstDash val="solid"/></a:lnB>'
-            ))
+            # 4. lnB（最下段外枠は罫線なし、それ以外は #02182e）
+            if is_last_row:
+                tcPr.append(parse_xml(f'<a:lnB {ns_a} w="0"><a:noFill/></a:lnB>'))
+            else:
+                b_w = "19050" if is_header else "12700"
+                tcPr.append(parse_xml(
+                    f'<a:lnB {ns_a} w="{b_w}" cap="flat" cmpd="sng" algn="ctr">'
+                    f'<a:solidFill><a:srgbClr val="{border_inner}"/></a:solidFill><a:prstDash val="solid"/></a:lnB>'
+                ))
 
+            # 5. solidFill
             tcPr.append(parse_xml(
                 f'<a:solidFill {ns_a}><a:srgbClr val="{bg_color}"/></a:solidFill>'
             ))
@@ -1423,7 +1459,7 @@ def process_paragraph_runs(p, replace_map, chapter_num=None, chapter_title=None,
             for r in p.runs[1:]:
                 r.text = ""
 
-    if p.text and "\n\n" in p.text:
+    if p.text:
         p.text = sanitize_text_empty_lines(p.text)
 
     if not is_cover and p.text and len(p.text.strip()) > 5:
@@ -1505,7 +1541,7 @@ with st.sidebar:
     with st.expander("📋 資料制作ルール定義書（適用中）", expanded=False):
         st.markdown(f"""
         - **フォント**: {FONT_NAME}（章タイトル {RULES_CONFIG['typography']['chapter_title_pt']}pt / 大見出し {RULES_CONFIG['typography']['heading_min_pt']}〜{RULES_CONFIG['typography']['heading_max_pt']}pt / 本文 {RULES_CONFIG['typography']['body_min_pt']}〜{RULES_CONFIG['typography']['body_max_pt']}pt / 表 {RULES_CONFIG['typography']['table_min_pt']}〜{RULES_CONFIG['typography']['table_max_pt']}pt / 注釈 {RULES_CONFIG['typography']['note_pt']}pt）
-        - **色**: 赤 `#{RED_HEX}` / 濃紺 `#{NAVY_HEX}` / サブ `#{SLATE_HEX}` / 罫線 `#{RULES_CONFIG['colors']['border_light']}`
+        - **色**: 赤 `#{RED_HEX}` / 濃紺 `#{NAVY_HEX}` / サブ `#{SLATE_HEX}` / 表内罫線 `#{RULES_CONFIG['colors']['border_inner']}`（外枠なし）
         - **タイトル・上限**: 表紙 {RULES_CONFIG['limits']['cover_title_min']}〜{RULES_CONFIG['limits']['cover_title_max']}文字目安 / 章見出し {RULES_CONFIG['limits']['chapter_title_target']}文字前後 / 主要見出し {RULES_CONFIG['limits']['main_item_max']}文字以内 / ステップ最大 {RULES_CONFIG['limits']['max_steps']}枠
         """)
 
@@ -1518,10 +1554,10 @@ with st.sidebar:
 
 col1, col2 = st.columns(2)
 with col1:
-    client_name = st.text_input("提案先（顧客名）", "株式会社ハッピーオフィス")
-    doc_title = st.text_input("資料タイトル", "社内おやつ革命！午後の生産性を高めるおやつ研究プロジェクト")
+    client_name = st.text_input("提案先（顧客名）", "株式会社オフィスライフ研究所")
+    doc_title = st.text_input("資料タイトル", "社内冷蔵庫・平和維持プロジェクト 〜そのプリン、誰のものですか？〜")
 with col2:
-    sender_name = st.text_input("作成者・部署など", "社内環境改善プロジェクトチーム")
+    sender_name = st.text_input("作成者・部署など", "社内環境改善委員会")
     uploaded_files = st.file_uploader(
         "挿入画像（任意・複数可）",
         type=["png", "jpg", "jpeg"],
@@ -1552,145 +1588,158 @@ if active_images:
 
 raw_memo = st.text_area(
     "資料の内容メモ",
-    """今回、社内の午後の眠気や集中力低下を解消するため、「社内おやつ研究プロジェクト」を立ち上げたい。
+    """社内の共有冷蔵庫が大変なことになっている。
 
-社員が仕事中にどんなおやつを食べているのか、何が人気なのか、どのくらいの予算が必要なのかを調査した。
+誰が入れたか分からないペットボトル、賞味期限が切れた食品、名前の書いていないお弁当などが増えている。
 
-最終的には、社員が楽しく働ける環境づくりと、午後の生産性向上を目指す。
+先日、冷蔵庫の奥からいつ購入されたか分からないドレッシングが発見された。本人は不明。賞味期限も不明。もはや社内の歴史的遺産である。
 
-【1. プロジェクトの背景】
-午後14時〜16時ごろになると、社内で眠そうにしている社員が増える。
-「昼食後は集中力が続かない」
-「甘いものが欲しくなる」
-「コーヒーだけでは乗り切れない」
-「引き出しにお菓子を常備している」
-といった声が多く聞かれた。
-そこで、社内アンケートを実施したところ、回答者の約7割が午後に何らかのおやつを食べていることが分かった。
-おやつを単なる間食ではなく、社内コミュニケーションや気分転換のきっかけとして活用できないか検討する。
+このままでは冷蔵庫の収納スペースがなくなるだけでなく、衛生面でも問題がある。
 
-【2. 社内おやつ消費額の推移】
-社員が個人的に購入しているおやつの月間推定消費額は以下の通り。
-1月：8万円
-2月：9万円
-3月：11万円
-4月：10万円
-5月：13万円
-6月：15万円
-半年間の累計は66万円。
-6月は1月と比較して約87.5％増加している。
-気温が高くなるにつれて、アイスや冷たい飲み物の購入が増えているという声もあった。
-ただし、個人購入額の推定値であり、会社が負担している金額ではない。
+そこで、社内冷蔵庫の利用状況を調査し、快適な冷蔵庫環境を取り戻すプロジェクトを実施したい。
 
-【3. 人気おやつランキング・購入構成】
-社員100名を対象に、普段よく食べるおやつを調査した。
-チョコレート：30％
-スナック菓子：25％
-グミ・キャンディ：18％
-クッキー・ビスケット：15％
-ナッツ・ドライフルーツ：12％
-チョコレートが最も人気。
-一方で、ナッツやドライフルーツなど、健康を意識したおやつを選ぶ社員も一定数いる。
-甘いものだけでなく、しょっぱいものや健康志向の商品も揃えたい。
+【1. 現状調査】
+社員80名を対象に冷蔵庫の利用状況を調査。
+週に1回以上冷蔵庫を利用する社員は65名。
+そのうち、冷蔵庫の中に自分の食品を入れたまま忘れた経験がある人は42名。
+また、冷蔵庫の中に誰のものか分からない食品があると回答した人は58名。
+主な意見は以下。
+・名前を書いていない食品が多い
+・誰かのプリンがずっと残っている
+・冷蔵庫を開けるたびに何か増えている
+・自分の飲み物がなくなったことがある
+・奥の方にある食品は怖くて触れない
+・掃除当番を決めてほしい
 
-【4. 部署別おやつ消費額】
-各部署の1か月あたりの推定おやつ消費額。
-営業部：32,000円
-制作部：28,000円
-管理部：15,000円
-開発部：21,000円
-カスタマーサポート部：24,000円
+【2. 冷蔵庫の忘れ物・放置食品の内訳】
+1か月間の調査で、合計120件の放置食品・飲料を確認した。
+ペットボトル飲料：36件
+お弁当・惣菜：30件
+お菓子・デザート：24件
+調味料：18件
+その他：12件
+特にペットボトル飲料とお弁当が多い。
+ペットボトルは飲みかけのまま残されているものが多く、お弁当は持ち主が分からないケースが目立った。
+
+【3. 月別の放置食品発見件数】
+過去6か月の調査結果。
+1月：45件
+2月：52件
+3月：60件
+4月：68件
+5月：85件
+6月：120件
+徐々に増加しており、6月は1月の約2.7倍。
+特に5月以降、放置食品が急増している。
+原因はまだ特定できていないが、社内イベントや差し入れの増加も関係している可能性がある。
+
+【4. 部署別の放置食品件数】
+営業部：32件
+制作部：28件
+管理部：15件
+開発部：25件
+カスタマーサポート部：20件
 営業部が最も多い。
-制作部では、集中して作業する際にチョコレートやグミを食べる人が多いという。
-開発部ではナッツやプロテインバーなど、比較的腹持ちの良い商品が人気。
+ただし、部署別の社員数や冷蔵庫利用頻度は異なるため、単純に部署のモラルの問題とは判断できない。
+制作部からは「忙しくて昼食を食べる時間がなく、後で食べようと思って忘れる」という声もあった。
 
-【5. おやつの購入場所】
-社員が普段おやつを購入する場所の割合。
-コンビニ：45％
-スーパー：25％
-ドラッグストア：15％
-ネット通販：10％
-その他：5％
-コンビニでの購入が最も多い。
-ただし、毎日購入すると割高になるため、会社でまとめ買いをすることでコストを抑えられる可能性がある。
+【5. 社員アンケート：冷蔵庫の不満】
+80名に5段階で評価してもらった。
+清潔さ：2.4点
+収納スペース：2.8点
+食品の管理ルール：2.1点
+使いやすさ：3.0点
+満足度：2.5点
+最も低かったのは食品の管理ルール。
+自由回答では、
+・名前と日付を書くルールが欲しい
+・月末に一斉清掃してほしい
+・誰のものか分からないものを勝手に捨てていいのか悩む
+・プリンの所有権について明確なルールを作ってほしい
+・冷蔵庫にカメラを付けたらどうか
+・そもそも冷蔵庫を増やしてほしい
+などの意見があった。
 
-【6. 社内おやつ満足度アンケート】
-社員100名に5段階で評価してもらった。
-味の満足度：4.2点
-価格の満足度：3.4点
-種類の豊富さ：2.8点
-購入のしやすさ：3.1点
-健康面への配慮：2.6点
-味には満足しているものの、種類の豊富さや健康面への配慮に不満がある。
-特に「いつも同じお菓子で飽きる」という意見が多かった。
-自由回答では以下のような声があった。
-・高級チョコを会社のおやつにしてほしい
-・午後3時にアイスが食べたい
-・辛いお菓子も置いてほしい
-・おやつを食べるための休憩時間が欲しい
-・できれば無料にしてほしい
-・食べ過ぎてしまうので小分け商品が良い
+【6. 放置食品を減らすための対策案】
+以下の4つを検討する。
+① 名前・日付シール制度
+食品を入れる際に名前と持ち込み日を記入する。
+導入費用：月額1,000円
+② 毎週金曜日の冷蔵庫チェック
+管理担当者が放置食品を確認し、期限切れ食品などをルールに沿って整理する。
+導入費用：月額2,000円
+③ 冷蔵庫のエリア分け
+部署別・用途別に収納スペースを分ける。
+導入費用：初期費用8,000円
+④ 月末の冷蔵庫大掃除
+月末に全社員で冷蔵庫を整理する。
+導入費用：月額3,000円
+まずは4つの対策を組み合わせて実施したい。
 
-【7. おやつ導入プランの比較】
-社内におやつを導入する場合、以下の3つのプランを検討する。
-Aプラン：節約型
-月額予算：20,000円
-内容：大袋のお菓子、個包装商品を中心に導入
-特徴：低コストで始められるが、種類は限定的
+【7. 対策プランの比較】
+Aプラン：最低限ルール型
+月額1,000円
+名前・日付シールだけ導入。
+コストは安いが、清掃や整理は各自の意識に任せる。
 Bプラン：バランス型
-月額予算：35,000円
-内容：チョコ、スナック、グミ、ナッツなど幅広く用意
-特徴：価格と満足度のバランスを重視
-Cプラン：プレミアム型
-月額予算：60,000円
-内容：有名店のお菓子、季節限定商品、地域の銘菓など
-特徴：満足度は高そうだが、費用負担が大きい
-まずはBプランを3か月間試験導入することを推奨する。
+月額6,000円＋初期費用8,000円
+名前・日付シール、週次チェック、エリア分け、月末清掃を実施。
+管理負担と効果のバランスを重視する。
+Cプラン：徹底管理型
+月額15,000円＋初期費用20,000円
+管理担当者を設け、定期的な清掃や食品管理を徹底する。
+管理品質は高いが、費用と運用負担が大きい。
+今回はBプランを推奨する。
 
-【8. おやつ導入後の効果測定】
-3か月間の試験導入で、以下の効果を確認する。
-導入前の午後の集中力自己評価：平均3.0点
-導入後の目標：平均3.8点
-導入前のおやつ満足度：平均3.2点
-導入後の目標：平均4.0点
-午後の気分転換ができていると回答した社員：現在45％
-導入後の目標：70％
-※いずれも5段階評価または社員アンケートによる目標値。
+【8. 実施後の目標】
+現在の状況と3か月後の目標。
+月間放置食品件数：120件 → 30件以下
+清潔さの評価：2.4点 → 4.0点
+食品管理ルールの評価：2.1点 → 4.0点
+社員満足度：2.5点 → 4.0点
+名前・日付記入率：現在未計測 → 95％以上
+3か月後にアンケートと実際の放置食品件数を確認する。
 
-【9. 今後の実施スケジュール】
-1か月目：準備期間
-・社員への追加アンケート
-・商品選定
-・設置場所の決定
-2か月目：試験導入
-・Bプランでおやつを導入
-・週ごとの人気商品を集計
-・社員から意見を収集
+【9. 実施スケジュール】
+1か月目：準備
+・利用ルールの策定
+・名前・日付シールの用意
+・冷蔵庫のエリア分け
+・社員への周知
+2か月目：運用開始
+・週次チェック開始
+・月末大掃除の実施
+・放置食品件数の記録
+・社員からの意見収集
 3か月目：効果検証
-・満足度アンケート
-・購入数、消費量の確認
-・継続導入の判断
+・放置食品件数の集計
+・社員満足度アンケート
+・ルールの見直し
+・継続運用の判断
 
-【10. 今後の展開アイデア】
-試験導入が成功した場合、以下の企画も検討したい。
-① 月替わりおやつ
-毎月テーマを決めて、普段食べられない商品を用意する。
-② おやつ総選挙
-社員投票で翌月のおやつを決定する。
-③ ご当地おやつフェア
-全国各地の銘菓を取り寄せ、地域の味を楽しむ。
-④ おやつ交換会
-社員同士がおすすめのお菓子を持ち寄る交流企画。
-⑤ 午後3時のリフレッシュタイム
-毎日15時に短時間の休憩を推奨する。
+【10. 今後のユニークな企画】
+冷蔵庫を単に管理するだけでは面白くないので、以下の企画も検討したい。
+① 謎の食品捜査ファイル
+持ち主不明の食品を記録し、一定期間後に整理する。
+② プリン総選挙
+社員が好きなプリンを投票し、月間人気商品を決定する。
+③ 冷蔵庫パトロール隊
+毎週、担当者が冷蔵庫の状態を確認する。
+④ ご当地差し入れフェア
+社員がおすすめの地域の食品を持ち寄る。
+⑤ 冷蔵庫きれいで賞
+月間で最も整理整頓に協力した部署を表彰する。
+※食品の処分は持ち主への確認や事前告知など、社内ルールに従って実施する。
 
 【11. 最終目標】
-・社員のおやつ満足度4.0点以上
-・午後の集中力自己評価3.8点以上
-・社員の70％以上が気分転換の効果を実感
-・月額予算35,000円以内で運用
-・3か月後に継続導入の可否を判断
-おやつを通じて、社員が少し楽しみになる職場をつくりたい。
-「午後3時が待ち遠しくなる会社」を目指す。""",
+・月間放置食品30件以下
+・社員満足度4.0点以上
+・食品管理ルールの評価4.0点以上
+・名前・日付記入率95％以上
+・3か月以内に運用ルールを定着させる
+目指すのは、誰もが安心して使える冷蔵庫。
+そして、冷蔵庫を開けるたびに「これは誰のだろう？」と悩まなくて済む職場環境である。
+冷蔵庫に平和を。プリンに所有者を。""",
     height=260
 )
 
@@ -1722,7 +1771,7 @@ with col_btn1:
                     single_pass_prompt = f"""
                     あなたはプレゼン資料作成のプロフェッショナルです。
                     以下の「入力データ」および「資料制作ルール定義（rules_config）」のみを厳密に参照し、
-                    入力されていない他テーマの情報は一切混入させず、
+                    入力されていない他テーマの情報や、入力にない前提・リスクを一切混入させず、
                     入力メモにある数値・事実・項目・アイデア・目標を省略せずにプレゼンスライドJSONを作成してください。
 
                     【入力データ】
@@ -1733,19 +1782,22 @@ with col_btn1:
                        - 表紙タイトル（suggested_doc_title）: 25〜35文字以内を目安とし、体言止めまたは「〜に向けた計画・分析」などに整える。口語や「〜について」は避ける。
                        - 章タイトル（chapter_title）: 先頭に「01 」等の番号はコード側で付与するため含めない。15文字前後を目安とする。
                        - 主要見出し（main_item）: 15文字以内。結論や要点を端的に書く。
-                    2. レイアウト選定ルール:
-                       - "line_chart": 推移・時系列（1月〜6月の月間推定消費額など）
-                       - "pie_chart": 割合・構成比（人気おやつ構成、購入場所の割合など）
-                       - "bar_chart": 項目別比較（部署別おやつ消費額など）
-                       - "radar_chart": 多項目のバランス評価（満足度アンケートの5項目スコアなど）
+                       - 文末や見出し・本文の末尾に不要なコロン「：」や「:」を付けない。
+                    2. 事実と推測・入力厳守ルール:
+                       - 元メモにある数値・事実はそのまま残し、分析や考察は「〜可能性がある」「〜とみられる」のように区別する。
+                       - 元メモに書かれていない「税込・税別」や「感染症」などの言葉を勝手に追加しない（メモに「衛生面でも問題がある」とある場合は「衛生面の懸念・問題」のように表記する）。
+                       - 入力された施策・数値・固有名詞・5つの企画は勝手に削らない。他案件の情報は一切混ぜない。
+                    3. レイアウト選定ルール:
+                       - "line_chart": 推移・時系列
+                       - "pie_chart": 割合・構成比
+                       - "bar_chart": 項目別比較
+                       - "radar_chart": 多項目のバランス評価
                        - "step": 手順・スケジュール（最大4つまで。5つ以上ある場合は統合するか、表・本文で漏れなく記載する）
                        - "checklist": 課題・確認事項
                        - "table": 比較表・一覧表
                        - "text": 解説・補足・まとめ・既存レイアウトに当てはまらない柔軟な構成案
-                    3. 中身・文体ルール:
-                       - 元メモにある数値・事実はそのまま残し、分析・考察は「〜可能性がある」「〜とみられる」のように区別する。
-                       - 入力された施策・数値・固有名詞・5つの展開アイデアは勝手に削らない。他案件の情報は一切混ぜない。
-                       - 社内共有・提案向けに丁寧で簡潔なビジネス日本語（です・ます調または体言止め）で記述する。
+                    4. 文体・トーン:
+                       - 社内共有・提案向けに丁寧で簡潔なビジネス日本語（です・ます調または体言止め）。
                        - "step" の "step_descs" には先頭に「①」「1.」「STEP 1」などの番号記号を付けない。
 
                     【出力形式】
@@ -1793,7 +1845,7 @@ with col_btn1:
 
                     sug_title = final_data.get("suggested_doc_title")
                     if sug_title and len(sug_title.strip()) >= 8:
-                        st.session_state["refined_title"] = sug_title.strip()
+                        st.session_state["refined_title"] = re.sub(r'[：:]+\s*$', '', sug_title.strip())
 
                     st.success("✅ AIの構成解析が完了しました！下部の編集フォームで内容を確認・微調整できます。")
                     st.rerun()
@@ -1806,7 +1858,7 @@ with col_btn1:
 # ==========================================
 if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state:
     st.subheader("✏️ AI解析結果のプレビュー ＆ WEB編集フォーム")
-    st.caption("各スライドの内容を自由に変更できます。カンマを含む数値はダブルクォーテーション（例: \"32,000\"）で囲むと安全です。")
+    st.caption("各スライドの内容を自由に変更できます。カンマを含む数値はダブルクォーテーション（例: \"1,000\"）で囲むと安全です。")
 
     if "refined_title" in st.session_state:
         doc_title = st.text_input("資料タイトル", value=st.session_state["refined_title"], key="refined_title_box")
@@ -1834,7 +1886,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                 selected_label = st.selectbox("レイアウトタイプ", labels_list, index=l_idx, key=f"layout_{idx}")
                 e_layout = LAYOUT_REVERSE_MAP[selected_label]
 
-                e_sub_title = st.text_input("補助項目 タイトル", value=ch.get("sub_title", ""), key=f"sub_t_{idx}")
+                e_sub_title = st.text_input("補助項目 タイトル", value=sanitize_text_empty_lines(ch.get("sub_title", "")), key=f"sub_t_{idx}")
                 e_sub_body = st.text_area("補助項目 本文", value=sanitize_text_empty_lines(ch.get("sub_body", "")), height=68, key=f"sub_b_{idx}")
 
             e_assigned_indices = []
@@ -1855,7 +1907,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     old_caps = ch.get("image_captions", [])
                     default_cap = old_caps[0] if (old_caps and isinstance(old_caps, list) and len(old_caps) > 0) else ""
                     user_cap = st.text_input("画像のキャプション（任意）", value=default_cap, key=f"cap_{idx}")
-                    e_captions = [user_cap]
+                    e_captions = [sanitize_text_empty_lines(user_cap)]
                     st.success(f"✅ このスライドに 『{active_images[chosen_idx]['filename']}』 を挿入します")
             else:
                 e_assigned_indices = []
@@ -1882,7 +1934,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
 
             if e_layout == "checklist":
                 st.markdown("**✅ チェックリスト設定（最大6項目）**")
-                c_intro_val = st.text_input("チェックリスト導入文", value=ch.get("checklist_intro", ""), key=f"c_intro_{idx}")
+                c_intro_val = st.text_input("チェックリスト導入文", value=sanitize_text_empty_lines(ch.get("checklist_intro", "")), key=f"c_intro_{idx}")
                 c_items_def = ch.get("checklist_items", [])
                 if not isinstance(c_items_def, list):
                     c_items_def = []
@@ -1892,13 +1944,14 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     def_item = c_items_def[ci] if len(c_items_def) > ci else ""
                     with ci_cols[ci % 2]:
                         val_item = st.text_input(f"チェック項目 {ci+1}", value=def_item, key=f"ci_{idx}_{ci}")
-                        if val_item.strip():
-                            e_c_items.append(val_item.strip())
-                c_outro_val = st.text_input("確認後の案内文", value=ch.get("checklist_outro", ""), key=f"c_outro_{idx}")
+                        cleaned_item = sanitize_text_empty_lines(val_item)
+                        if cleaned_item:
+                            e_c_items.append(cleaned_item)
+                c_outro_val = st.text_input("確認後の案内文", value=sanitize_text_empty_lines(ch.get("checklist_outro", "")), key=f"c_outro_{idx}")
             else:
-                c_intro_val = ch.get("checklist_intro", "")
-                e_c_items = ch.get("checklist_items", [])
-                c_outro_val = ch.get("checklist_outro", "")
+                c_intro_val = sanitize_text_empty_lines(ch.get("checklist_intro", ""))
+                e_c_items = [sanitize_text_empty_lines(x) for x in ch.get("checklist_items", []) if sanitize_text_empty_lines(x)]
+                c_outro_val = sanitize_text_empty_lines(ch.get("checklist_outro", ""))
 
             if e_layout == "table":
                 st.markdown("**📋 表組みデータ設定**")
@@ -1910,7 +1963,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
 
                 h_display_str = ", ".join([f'"{x}"' if "," in str(x) else str(x) for x in h_list])
                 t_cols_input = st.text_input("列見出し（カンマ区切り・全列反映）", value=h_display_str, key=f"th_{idx}")
-                e_headers = parse_csv_line_safe(t_cols_input)
+                e_headers = [sanitize_text_empty_lines(c) for c in parse_csv_line_safe(t_cols_input)]
 
                 num_display_rows = max(len(r_list), 3)
                 st.caption(f"各行のデータ（カンマ区切り・全{num_display_rows}行）")
@@ -1921,10 +1974,10 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     else:
                         default_row_str = ""
                     row_str = st.text_input(f"{ri+1}行目", value=default_row_str, key=f"tr_{idx}_{ri}")
-                    parsed_row = parse_csv_line_safe(row_str)
+                    parsed_row = [sanitize_text_empty_lines(c) for c in parse_csv_line_safe(row_str)]
                     if any(cell != "" for cell in parsed_row):
                         e_rows.append(parsed_row)
-                t_note = st.text_input("表の注記（任意）", value=tbl_raw.get("note", ""), key=f"tn_{idx}")
+                t_note = st.text_input("表の注記（任意）", value=sanitize_text_empty_lines(tbl_raw.get("note", "")), key=f"tn_{idx}")
                 e_table = {"headers": e_headers, "rows": e_rows, "note": t_note}
             else:
                 e_table = ch.get("table") if isinstance(ch.get("table"), dict) else {}
@@ -1937,7 +1990,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                 st.markdown("**📊 グラフデータ設定**")
                 g_cols = st.columns([3, 2, 3, 3])
                 with g_cols[0]:
-                    g_title = st.text_input("グラフタイトル", value=c_info.get("title", f"{e_title}"), key=f"gt_{idx}")
+                    g_title = st.text_input("グラフタイトル", value=sanitize_text_empty_lines(c_info.get("title", f"{e_title}")), key=f"gt_{idx}")
                 with g_cols[1]:
                     def_unit = c_info.get("unit", "")
                     if not def_unit:
@@ -1945,11 +1998,11 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                             def_unit = "％"
                         elif e_layout == "radar_chart":
                             def_unit = "点"
-                        elif "部署" in e_title or "円" in e_body:
-                            def_unit = "円"
+                        elif "部署" in e_title or "件" in e_body:
+                            def_unit = "件"
                         elif "月別" in e_title or "推移" in e_title:
-                            def_unit = "万円"
-                    g_unit = st.text_input("単位（％, 円, 万円, 点など）", value=def_unit, key=f"gu_{idx}")
+                            def_unit = "件"
+                    g_unit = st.text_input("単位（％, 件, 円, 点など）", value=def_unit, key=f"gu_{idx}")
                 with g_cols[2]:
                     g_cats_str = st.text_input(
                         "カテゴリ（カンマ区切り）",
@@ -1980,7 +2033,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                 "layout_type": e_layout,
                 "main_item": e_main,
                 "body": sanitize_text_empty_lines(e_body),
-                "sub_title": e_sub_title,
+                "sub_title": sanitize_text_empty_lines(e_sub_title),
                 "sub_body": sanitize_text_empty_lines(e_sub_body),
                 "notice": ch.get("notice", ""),
                 "step_descs": e_s_descs,
@@ -2013,7 +2066,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
 
                 if not template_path:
                     for f in os.listdir(current_dir):
-                        if f.endswith('.pptx') and not any(kw in f for kw in ["おやつ", "ハッピーオフィス"]):
+                        if f.endswith('.pptx') and not any(kw in f for kw in ["冷蔵庫", "オフィスライフ", "おやつ", "ハッピーオフィス"]):
                             template_path = os.path.join(current_dir, f)
                             break
 
@@ -2027,7 +2080,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                 # 1. 表紙スライド
                 cover_slide = duplicate_slide_safe(prs, 0)
                 cover_map = {
-                    "[[資料タイトル]]": doc_title,
+                    "[[資料タイトル]]": re.sub(r'[：:]+\s*$', '', doc_title.strip()),
                     "[[顧客名]]": client_name,
                     "[[バージョン]]": "1.0",
                     "[[更新日]]": today_str
@@ -2058,9 +2111,9 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                             layout_type = "bar_chart"
                         elif any(kw in clean_ch_title for kw in ["満足度", "アンケート"]):
                             layout_type = "radar_chart"
-                        elif any(kw in clean_ch_title for kw in ["推移", "消費額の推移"]):
+                        elif any(kw in clean_ch_title for kw in ["推移", "発見件数"]):
                             layout_type = "line_chart"
-                        elif any(kw in clean_ch_title for kw in ["構成", "ランキング", "購入場所"]):
+                        elif any(kw in clean_ch_title for kw in ["内訳", "構成"]):
                             layout_type = "pie_chart"
 
                     should_draw_chart = (layout_type in ["line_chart", "bar_chart", "pie_chart", "radar_chart"])
@@ -2087,7 +2140,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     ch_map = {
                         "[[主要項目]]": main_item_text,
                         "[[本文]]": body_text_val,
-                        "[[補助項目]]": ch.get("sub_title", ""),
+                        "[[補助項目]]": sanitize_text_empty_lines(ch.get("sub_title", "")),
                         "[[補助項目の本文]]": sanitize_text_empty_lines(ch.get("sub_body", ""))
                     }
 
@@ -2100,13 +2153,13 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     for idx_s in range(1, 5):
                         ch_map[f"[[STEP{idx_s}の説明]]"] = normalized_4[idx_s - 1] if idx_s <= len(normalized_4) else ""
 
-                    c_intro = ch.get("checklist_intro", "")
-                    c_outro = ch.get("checklist_outro", "")
-                    c_items = ch.get("checklist_items", [])
+                    c_intro = sanitize_text_empty_lines(ch.get("checklist_intro", ""))
+                    c_outro = sanitize_text_empty_lines(ch.get("checklist_outro", ""))
+                    c_items = [sanitize_text_empty_lines(x) for x in ch.get("checklist_items", []) if sanitize_text_empty_lines(x)]
                     ch_map["[[チェックリスト導入文]]"] = c_intro
                     ch_map["[[チェック後の案内文]]"] = c_outro
                     for k in range(1, 7):
-                        ch_map[f"[[チェック項目{k}]]"] = c_items[k - 1] if (isinstance(c_items, list) and len(c_items) >= k) else ""
+                        ch_map[f"[[チェック項目{k}]]"] = c_items[k - 1] if k <= len(c_items) else ""
 
                     tbl_data = ch.get("table", {})
 
@@ -2137,7 +2190,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                         )
                         categories = c_dict.get("categories", [])
                         values = c_dict.get("values", [])
-                        g_title_raw = str(c_dict.get("title") or f"{clean_ch_title}")
+                        g_title_raw = re.sub(r'[：:]+\s*$', '', str(c_dict.get("title") or f"{clean_ch_title}"))
                         g_unit = str(c_dict.get("unit") or "").strip()
 
                         if g_unit and f"（{g_unit}）" not in g_title_raw and f"({g_unit})" not in g_title_raw:
@@ -2276,13 +2329,15 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                 for _ in range(tpl_slide_count):
                     del prs.slides._sldIdLst[0]
 
-                # 5. 全スライドへのページ番号の確実な付与（P2〜）
+                # 5. 全スライドへのページ番号の確実な付与（P2〜）および不要コロンの整理
                 for s_i, sld in enumerate(prs.slides):
                     for shp in sld.shapes:
                         if shp.has_text_frame:
                             for p in shp.text_frame.paragraphs:
                                 if "[[" in p.text and "]]" in p.text:
                                     p.text = re.sub(r'\[\[.*?\]\]', '', p.text)
+                                if p.text and not p.text.strip().endswith(("※", "注")):
+                                    p.text = re.sub(r'[：:]+\s*$', '', p.text)
                     if s_i > 0:
                         ensure_page_number(sld, s_i)
 
