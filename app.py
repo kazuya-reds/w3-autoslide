@@ -248,6 +248,100 @@ def sanitize_main_item(main_item, clean_ch_title):
     return main_item
 
 
+def force_meiryo_on_paragraph(p, font_size_pt=None, bold=None, color_rgb=None):
+    ns_a = nsdecls("a")
+    pPr = p._p.get_or_add_pPr()
+    defRPr = pPr.get_or_add_defRPr()
+    for child in list(defRPr):
+        if child.tag.endswith('ea') or child.tag.endswith('latin') or child.tag.endswith('cs'):
+            defRPr.remove(child)
+    defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="{FONT_NAME}"/>'))
+    defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="{FONT_NAME}"/>'))
+    defRPr.append(parse_xml(f'<a:cs {ns_a} typeface="{FONT_NAME}"/>'))
+    if font_size_pt is not None:
+        defRPr.attrib['sz'] = str(int(float(font_size_pt) * 100))
+    if bold is not None:
+        defRPr.attrib['b'] = '1' if bold else '0'
+
+    if font_size_pt is not None:
+        p.font.size = Pt(float(font_size_pt))
+    if bold is not None:
+        p.font.bold = bool(bold)
+    if color_rgb is not None:
+        p.font.color.rgb = color_rgb
+    p.font.name = FONT_NAME
+
+    for r in p.runs:
+        r.font.name = FONT_NAME
+        if font_size_pt is not None:
+            r.font.size = Pt(float(font_size_pt))
+        if bold is not None:
+            r.font.bold = bool(bold)
+        if color_rgb is not None:
+            r.font.color.rgb = color_rgb
+        rPr = r._r.get_or_add_rPr()
+        for child in list(rPr):
+            if child.tag.endswith('ea') or child.tag.endswith('latin') or child.tag.endswith('cs'):
+                rPr.remove(child)
+        rPr.append(parse_xml(f'<a:ea {ns_a} typeface="{FONT_NAME}"/>'))
+        rPr.append(parse_xml(f'<a:latin {ns_a} typeface="{FONT_NAME}"/>'))
+        rPr.append(parse_xml(f'<a:cs {ns_a} typeface="{FONT_NAME}"/>'))
+
+
+def apply_meiryo_to_slide(slide, skip_chapter_title=True):
+    for shp in slide.shapes:
+        if shp.has_text_frame:
+            for p in shp.text_frame.paragraphs:
+                if skip_chapter_title and ("00" in p.text or "[[章タイトル]]" in p.text):
+                    continue
+                cur_sz = p.font.size.pt if p.font.size else None
+                cur_bold = p.font.bold
+                cur_color = None
+                try:
+                    if p.font.color and p.font.color.type == 1:
+                        cur_color = p.font.color.rgb
+                except Exception:
+                    cur_color = None
+                force_meiryo_on_paragraph(p, font_size_pt=cur_sz, bold=cur_bold, color_rgb=cur_color)
+        if shp.has_table:
+            for row in shp.table.rows:
+                for cell in row.cells:
+                    for p in cell.text_frame.paragraphs:
+                        cur_sz = p.font.size.pt if p.font.size else None
+                        cur_bold = p.font.bold
+                        cur_color = None
+                        try:
+                            if p.font.color and p.font.color.type == 1:
+                                cur_color = p.font.color.rgb
+                        except Exception:
+                            cur_color = None
+                        force_meiryo_on_paragraph(p, font_size_pt=cur_sz, bold=cur_bold, color_rgb=cur_color)
+
+
+def remove_unwanted_sub_lines(slide, keep_sub=False):
+    to_remove = []
+    for shp in slide.shapes:
+        if shp.top > Pt(500) and shp.left > Pt(500):
+            continue
+        sname_u = shp.name.upper()
+        # 補助項目用の縦線（SUB_SECTION_LINE やコネクタ、または左側の細い縦線）を判定
+        is_sub_line = ("SUB_" in sname_u and "LINE" in sname_u) or ("コネクタ" in shp.name)
+        is_thin_vertical_line = (
+            shp.shape_type == 1 and not shp.has_text_frame
+            and shp.width < Pt(15.0) and shp.height > Pt(10.0)
+            and "SECTION_LINE" not in sname_u
+        )
+        if is_sub_line or (not keep_sub and is_thin_vertical_line and shp.top > Pt(140)):
+            to_remove.append(shp)
+    for shp in to_remove:
+        try:
+            sp = shp._element
+            if sp.getparent() is not None:
+                sp.getparent().remove(sp)
+        except Exception:
+            pass
+
+
 def extract_chapter_specific_chart_data(chapter_title, body_text, raw_memo):
     combined = f"{chapter_title} {body_text}"
 
@@ -399,10 +493,7 @@ def ensure_page_number(slide, page_num):
         p = tf.paragraphs[0]
         p.text = str(page_num)
         p.alignment = PP_ALIGN.RIGHT
-        p.font.name = FONT_NAME
-        p.font.size = Pt(14)
-        p.font.bold = True
-        p.font.color.rgb = NAVY_RGB
+        force_meiryo_on_paragraph(p, font_size_pt=14.0, bold=True, color_rgb=NAVY_RGB)
     else:
         txBox = slide.shapes.add_textbox(Pt(623.8), Pt(548.1), Pt(189.4), Pt(31.6))
         tf = txBox.text_frame
@@ -414,10 +505,7 @@ def ensure_page_number(slide, page_num):
         p = tf.paragraphs[0]
         p.text = str(page_num)
         p.alignment = PP_ALIGN.RIGHT
-        p.font.name = FONT_NAME
-        p.font.size = Pt(14)
-        p.font.bold = True
-        p.font.color.rgb = NAVY_RGB
+        force_meiryo_on_paragraph(p, font_size_pt=14.0, bold=True, color_rgb=NAVY_RGB)
 
 
 def fix_all_xml_integrity_safe(prs):
@@ -471,7 +559,7 @@ def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
                 if child.tag.endswith('ea') or child.tag.endswith('latin'):
                     defRPr.remove(child)
             defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="{FONT_NAME}"/>'))
-            defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="Meiryo"/>'))
+            defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="{FONT_NAME}"/>'))
 
             for r in p.runs:
                 rPr = r._r.get_or_add_rPr()
@@ -483,7 +571,7 @@ def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
                     if child.tag.endswith('ea') or child.tag.endswith('latin'):
                         rPr.remove(child)
                 rPr.append(parse_xml(f'<a:ea {ns_a} typeface="{FONT_NAME}"/>'))
-                rPr.append(parse_xml(f'<a:latin {ns_a} typeface="Meiryo"/>'))
+                rPr.append(parse_xml(f'<a:latin {ns_a} typeface="{FONT_NAME}"/>'))
 
     if chart.has_legend and chart.legend:
         try:
@@ -496,7 +584,7 @@ def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
                     if child.tag.endswith('ea') or child.tag.endswith('latin'):
                         defRPr.remove(child)
                 defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="{FONT_NAME}"/>'))
-                defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="Meiryo"/>'))
+                defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="{FONT_NAME}"/>'))
         except Exception:
             pass
 
@@ -520,7 +608,7 @@ def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
                         defRPr.remove(child)
                 defRPr.append(parse_xml(f'<a:solidFill {ns_a}><a:srgbClr val="FFFFFF"/></a:solidFill>'))
                 defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="{FONT_NAME}"/>'))
-                defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="Meiryo"/>'))
+                defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="{FONT_NAME}"/>'))
     except Exception:
         pass
 
@@ -537,7 +625,7 @@ def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
                         if child.tag.endswith('ea') or child.tag.endswith('latin'):
                             defRPr.remove(child)
                     defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="{FONT_NAME}"/>'))
-                    defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="Meiryo"/>'))
+                    defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="{FONT_NAME}"/>'))
         except (ValueError, AttributeError):
             pass
 
@@ -557,7 +645,7 @@ def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
                     if child.tag.endswith('ea') or child.tag.endswith('latin'):
                         defRPr.remove(child)
                 defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="{FONT_NAME}"/>'))
-                defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="Meiryo"/>'))
+                defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="{FONT_NAME}"/>'))
     except Exception:
         pass
 
@@ -612,13 +700,12 @@ def insert_slide_picture_safe(slide, assigned_images, captions=None, max_w_pt=35
             p = tf.paragraphs[0]
             p.text = cap_txt
             p.alignment = PP_ALIGN.CENTER
-            p.font.size = Pt(RULES_CONFIG["typography"]["note_pt"])
-            p.font.name = FONT_NAME
-            p.font.color.rgb = MUTED_RGB
+            force_meiryo_on_paragraph(p, font_size_pt=RULES_CONFIG["typography"]["note_pt"], bold=False, color_rgb=MUTED_RGB)
 
 
 def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, captions=None):
     wipe_right_side_shapes(slide)
+    remove_unwanted_sub_lines(slide, keep_sub=False)
     has_image = bool(assigned_images and len(assigned_images) > 0)
 
     shapes_to_del = []
@@ -668,9 +755,8 @@ def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, c
         tf_b.word_wrap = True
         tf_b.text = clean_body
         for p in tf_b.paragraphs:
-            p.font.name = FONT_NAME
-            p.font.size = Pt(11.0) if has_image else Pt(11.5)
             p.line_spacing = 1.2
+            force_meiryo_on_paragraph(p, font_size_pt=11.0 if has_image else 11.5, bold=False, color_rgb=NAVY_RGB)
 
     spTree = slide.shapes._spTree
     step_badges = {}
@@ -738,11 +824,7 @@ def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, c
                     tf.text = normalized_steps[k - 1]
                     tf.vertical_anchor = MSO_ANCHOR.MIDDLE
                     for p in tf.paragraphs:
-                        p.font.size = font_size_step
-                        p.font.name = FONT_NAME
-                        for r in p.runs:
-                            r.font.size = font_size_step
-                            r.font.name = FONT_NAME
+                        force_meiryo_on_paragraph(p, font_size_pt=font_size_step.pt, bold=False, color_rgb=NAVY_RGB)
 
             if k in step_badges:
                 b_shp = step_badges[k]
@@ -759,10 +841,7 @@ def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, c
                     btf.vertical_anchor = MSO_ANCHOR.MIDDLE
                     for p in btf.paragraphs:
                         p.alignment = PP_ALIGN.CENTER
-                        p.font.name = FONT_NAME
-                        p.font.size = Pt(9.0) if has_image else Pt(9.5)
-                        p.font.bold = True
-                        p.font.color.rgb = WHITE_RGB
+                        force_meiryo_on_paragraph(p, font_size_pt=9.0 if has_image else 9.5, bold=True, color_rgb=WHITE_RGB)
         else:
             for rem_shp in [step_badges.get(k), step_texts.get(k)]:
                 if rem_shp is not None:
@@ -779,6 +858,7 @@ def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, c
 
 def format_checklist_slide(slide, assigned_images=None, captions=None):
     wipe_right_side_shapes(slide)
+    remove_unwanted_sub_lines(slide, keep_sub=False)
     has_image = bool(assigned_images and len(assigned_images) > 0)
     main_title = None
     main_line = None
@@ -833,6 +913,7 @@ def format_checklist_slide(slide, assigned_images=None, captions=None):
         if intro_shape.has_text_frame:
             for p in intro_shape.text_frame.paragraphs:
                 p.text = re.sub(r'[：:]+\s*$', '', p.text)
+                force_meiryo_on_paragraph(p, font_size_pt=11.0, bold=False, color_rgb=NAVY_RGB)
 
     if box_shape:
         box_shape.left = Pt(113.7)
@@ -846,15 +927,12 @@ def format_checklist_slide(slide, assigned_images=None, captions=None):
         tf = items_shape.text_frame
         valid_paras = [p for p in tf.paragraphs if p.text.strip()]
         num_items = max(1, len(valid_paras))
+        item_pt = 10.5 if has_image else 12.0
 
         for p in tf.paragraphs:
-            p.font.name = FONT_NAME
-            p.font.size = Pt(10.5) if has_image else Pt(12.0)
             p.line_spacing = 1.25 if has_image else 1.3
             p.space_after = Pt(6.0) if has_image else Pt(8.0)
-            for r in p.runs:
-                r.font.name = FONT_NAME
-                r.font.size = Pt(10.5) if has_image else Pt(12.0)
+            force_meiryo_on_paragraph(p, font_size_pt=item_pt, bold=False, color_rgb=NAVY_RGB)
 
         effective_items_h = Pt(num_items * (24.0 if has_image else 28.0))
         items_shape.height = int(effective_items_h)
@@ -868,12 +946,13 @@ def format_checklist_slide(slide, assigned_images=None, captions=None):
         if outro_shape.has_text_frame:
             for p in outro_shape.text_frame.paragraphs:
                 p.text = re.sub(r'[：:]+\s*$', '', p.text)
+                force_meiryo_on_paragraph(p, font_size_pt=10.5, bold=False, color_rgb=NAVY_RGB)
 
     if has_image:
         insert_slide_picture_safe(slide, assigned_images, captions, max_w_pt=340, max_h_pt=270, left_pt=430, top_pt=145)
 
 
-# ★表の外枠の罫線はなし、表内の薄い背景部分の罫線は #02182e ★
+# ★表の外枠は不要、ヘッダー行の下の罫線は不要、表内の薄い背景部分は #02182e ★
 def apply_clean_table_borders_and_stripes(table):
     ns_a = nsdecls("a")
     tbl_el = table._tbl
@@ -938,23 +1017,21 @@ def apply_clean_table_borders_and_stripes(table):
                     f'<a:solidFill><a:srgbClr val="{r_clr}"/></a:solidFill><a:prstDash val="solid"/></a:lnR>'
                 ))
 
-            # 3. lnT（最上段外枠は罫線なし、表内の行間は #02182e）
+            # 3. lnT（最上段外枠は罫線なし、データ行間は #02182e）
             if is_header:
                 tcPr.append(parse_xml(f'<a:lnT {ns_a} w="0"><a:noFill/></a:lnT>'))
             else:
-                t_w = "19050" if r_idx == 1 else "12700"
                 tcPr.append(parse_xml(
-                    f'<a:lnT {ns_a} w="{t_w}" cap="flat" cmpd="sng" algn="ctr">'
+                    f'<a:lnT {ns_a} w="12700" cap="flat" cmpd="sng" algn="ctr">'
                     f'<a:solidFill><a:srgbClr val="{border_inner}"/></a:solidFill><a:prstDash val="solid"/></a:lnT>'
                 ))
 
-            # 4. lnB（最下段外枠は罫線なし、それ以外は #02182e）
-            if is_last_row:
+            # 4. lnB（一番上の行の下の罫線は不要、最下段外枠も不要、データ行同士のみ #02182e）
+            if is_header or is_last_row:
                 tcPr.append(parse_xml(f'<a:lnB {ns_a} w="0"><a:noFill/></a:lnB>'))
             else:
-                b_w = "19050" if is_header else "12700"
                 tcPr.append(parse_xml(
-                    f'<a:lnB {ns_a} w="{b_w}" cap="flat" cmpd="sng" algn="ctr">'
+                    f'<a:lnB {ns_a} w="12700" cap="flat" cmpd="sng" algn="ctr">'
                     f'<a:solidFill><a:srgbClr val="{border_inner}"/></a:solidFill><a:prstDash val="solid"/></a:lnB>'
                 ))
 
@@ -966,6 +1043,7 @@ def apply_clean_table_borders_and_stripes(table):
 
 def format_table_and_note(slide, total_width_pt=671.1, assigned_images=None, captions=None, table_data=None):
     wipe_right_side_shapes(slide)
+    remove_unwanted_sub_lines(slide, keep_sub=False)
     has_image = bool(assigned_images and len(assigned_images) > 0)
     actual_width_pt = 320.0 if has_image else float(total_width_pt)
     tbl_shape = None
@@ -1014,14 +1092,14 @@ def format_table_and_note(slide, total_width_pt=671.1, assigned_images=None, cap
         tbl_shape = new_tbl_shape
 
         for c_idx, h_text in enumerate(headers[:target_cols]):
-            table.rows[0].cells[c_idx].text = str(h_text)
+            table.rows[0].cells[c_idx].text = re.sub(r'[：:]+\s*$', '', str(h_text))
 
         for r_idx, row_items in enumerate(rows):
             target_r_idx = r_idx + 1
             if target_r_idx < len(table.rows) and isinstance(row_items, list):
                 for c_idx in range(target_cols):
                     val = row_items[c_idx] if c_idx < len(row_items) else ""
-                    table.rows[target_r_idx].cells[c_idx].text = str(val)
+                    table.rows[target_r_idx].cells[c_idx].text = re.sub(r'[：:]+\s*$', '', str(val))
 
         if target_cols == 3:
             proportions = [0.22, 0.38, 0.40]
@@ -1048,23 +1126,10 @@ def format_table_and_note(slide, total_width_pt=671.1, assigned_images=None, cap
                 cell.text_frame.margin_top = Pt(4)
                 cell.text_frame.margin_bottom = Pt(4)
                 for p in cell.text_frame.paragraphs:
-                    p.font.name = FONT_NAME
-                    p.font.size = font_sz
                     if r_idx == 0:
-                        p.font.bold = True
-                        p.font.color.rgb = WHITE_RGB
+                        force_meiryo_on_paragraph(p, font_size_pt=font_sz.pt, bold=True, color_rgb=WHITE_RGB)
                     else:
-                        p.font.bold = (c_idx == 0)
-                        p.font.color.rgb = NAVY_RGB
-                    for r in p.runs:
-                        r.font.name = FONT_NAME
-                        r.font.size = font_sz
-                        if r_idx == 0:
-                            r.font.bold = True
-                            r.font.color.rgb = WHITE_RGB
-                        else:
-                            r.font.bold = (c_idx == 0)
-                            r.font.color.rgb = NAVY_RGB
+                        force_meiryo_on_paragraph(p, font_size_pt=font_sz.pt, bold=(c_idx == 0), color_rgb=NAVY_RGB)
 
         apply_clean_table_borders_and_stripes(table)
 
@@ -1074,9 +1139,7 @@ def format_table_and_note(slide, total_width_pt=671.1, assigned_images=None, cap
         note_shape.width = Pt(actual_width_pt)
         if note_shape.has_text_frame:
             for p in note_shape.text_frame.paragraphs:
-                p.font.name = FONT_NAME
-                p.font.size = Pt(RULES_CONFIG["typography"]["note_pt"])
-                p.font.color.rgb = MUTED_RGB
+                force_meiryo_on_paragraph(p, font_size_pt=RULES_CONFIG["typography"]["note_pt"], bold=False, color_rgb=MUTED_RGB)
 
     if has_image:
         insert_slide_picture_safe(slide, assigned_images, captions, max_w_pt=320, max_h_pt=260, left_pt=450, top_pt=145)
@@ -1117,6 +1180,8 @@ def format_chart_slide_left_column(slide):
         lines = len(t_txt) // 12 + t_txt.count('\n') + 1
         t_h = Pt(lines * 22.0)
         main_title.height = int(t_h)
+        for p in main_title.text_frame.paragraphs:
+            force_meiryo_on_paragraph(p, font_size_pt=15.0, bold=True, color_rgb=NAVY_RGB)
         if main_line:
             main_line.left = Pt(113.7)
             main_line.top = int(curr_y + Pt(5.5))
@@ -1128,12 +1193,8 @@ def format_chart_slide_left_column(slide):
         main_body.width = Pt(240.0)
         b_txt = main_body.text_frame.text.strip()
         for p in main_body.text_frame.paragraphs:
-            p.font.name = FONT_NAME
-            p.font.size = Pt(11.0)
             p.line_spacing = 1.2
-            for r in p.runs:
-                r.font.name = FONT_NAME
-                r.font.size = Pt(11.0)
+            force_meiryo_on_paragraph(p, font_size_pt=11.0, bold=False, color_rgb=NAVY_RGB)
         b_lines = len(b_txt) // 16 + b_txt.count('\n') + 1
         b_h = Pt(b_lines * 17.0)
         main_body.height = int(b_h)
@@ -1149,6 +1210,8 @@ def format_chart_slide_left_column(slide):
             sub_title.width = Pt(230.0)
             st_h = Pt(20.0)
             sub_title.height = int(st_h)
+            for p in sub_title.text_frame.paragraphs:
+                force_meiryo_on_paragraph(p, font_size_pt=12.5, bold=True, color_rgb=NAVY_RGB)
             if sub_line:
                 sub_line.left = Pt(113.7)
                 sub_line.top = int(curr_y + Pt(3.5))
@@ -1160,13 +1223,9 @@ def format_chart_slide_left_column(slide):
             sub_body.width = Pt(245.0)
             sb_txt = sub_body.text_frame.text.strip()
             for p in sub_body.text_frame.paragraphs:
-                p.font.name = FONT_NAME
-                p.font.size = Pt(RULES_CONFIG["typography"]["body_min_pt"])
                 p.line_spacing = 1.15
                 p.space_after = Pt(3.0)
-                for r in p.runs:
-                    r.font.name = FONT_NAME
-                    r.font.size = Pt(RULES_CONFIG["typography"]["body_min_pt"])
+                force_meiryo_on_paragraph(p, font_size_pt=RULES_CONFIG["typography"]["body_min_pt"], bold=False, color_rgb=NAVY_RGB)
             sb_lines = len(sb_txt) // 16 + sb_txt.count('\n') + 1
             sub_body.height = int(Pt(sb_lines * 15.0))
     else:
@@ -1174,7 +1233,8 @@ def format_chart_slide_left_column(slide):
             if del_shp:
                 try:
                     sp = del_shp._element
-                    sp.getparent().remove(sp)
+                    if sp.getparent() is not None:
+                        sp.getparent().remove(sp)
                 except Exception:
                     pass
 
@@ -1207,6 +1267,8 @@ def format_text_or_image_slide_layout(slide, assigned_images, captions=None):
     has_image = bool(assigned_images and len(assigned_images) > 0)
     has_sub = (sub_title and sub_title.has_text_frame and sub_title.text_frame.text.strip()) or \
               (sub_body and sub_body.has_text_frame and sub_body.text_frame.text.strip())
+
+    remove_unwanted_sub_lines(slide, keep_sub=has_sub)
 
     body_text = main_body.text_frame.text.strip() if (main_body and main_body.has_text_frame) else ""
     body_chars = len(body_text)
@@ -1263,13 +1325,7 @@ def format_text_or_image_slide_layout(slide, assigned_images, captions=None):
         t_h = Pt(30.0) if font_size_main >= Pt(20.0) else Pt(26.0)
         main_title.height = int(t_h)
         for p in main_title.text_frame.paragraphs:
-            p.font.name = FONT_NAME
-            p.font.size = font_size_main
-            p.font.bold = True
-            for r in p.runs:
-                r.font.name = FONT_NAME
-                r.font.size = font_size_main
-                r.font.bold = True
+            force_meiryo_on_paragraph(p, font_size_pt=font_size_main.pt, bold=True, color_rgb=NAVY_RGB)
         if main_line:
             main_line.left = Pt(113.7)
             main_line.top = int(curr_y + Pt(3.5))
@@ -1282,14 +1338,10 @@ def format_text_or_image_slide_layout(slide, assigned_images, captions=None):
         main_body.top = int(curr_y)
         main_body.width = text_width
         for p in main_body.text_frame.paragraphs:
-            p.font.name = FONT_NAME
-            p.font.size = font_size_body
             p.line_spacing = line_spacing_body
             if not has_image and not has_sub:
                 p.space_after = Pt(12.0)
-            for r in p.runs:
-                r.font.name = FONT_NAME
-                r.font.size = font_size_body
+            force_meiryo_on_paragraph(p, font_size_pt=font_size_body.pt, bold=False, color_rgb=NAVY_RGB)
         b_lines = body_chars // (32 if not has_image else 16) + body_text.count('\n') + 1
         b_h = Pt(b_lines * (24.0 if font_size_body >= Pt(16.0) else 20.0))
         curr_y += b_h + Pt(16.0)
@@ -1300,9 +1352,7 @@ def format_text_or_image_slide_layout(slide, assigned_images, captions=None):
             sub_title.top = int(curr_y)
             sub_title.width = text_width
             for p in sub_title.text_frame.paragraphs:
-                p.font.name = FONT_NAME
-                p.font.size = Pt(14.0) if not has_image else Pt(11.5)
-                p.font.bold = True
+                force_meiryo_on_paragraph(p, font_size_pt=14.0 if not has_image else 11.5, bold=True, color_rgb=NAVY_RGB)
             if sub_line:
                 sub_line.left = Pt(113.7)
                 sub_line.top = int(curr_y + Pt(3.5))
@@ -1312,19 +1362,16 @@ def format_text_or_image_slide_layout(slide, assigned_images, captions=None):
             sub_body.top = int(curr_y)
             sub_body.width = text_width
             for p in sub_body.text_frame.paragraphs:
-                p.font.name = FONT_NAME
-                p.font.size = Pt(12.5) if not has_image else Pt(b_min)
                 p.line_spacing = 1.35
                 p.space_after = Pt(4.0)
-                for r in p.runs:
-                    r.font.name = FONT_NAME
-                    r.font.size = Pt(12.5) if not has_image else Pt(b_min)
+                force_meiryo_on_paragraph(p, font_size_pt=12.5 if not has_image else b_min, bold=False, color_rgb=NAVY_RGB)
     else:
         for del_shp in [sub_line, sub_title, sub_body]:
             if del_shp:
                 try:
                     sp = del_shp._element
-                    sp.getparent().remove(sp)
+                    if sp.getparent() is not None:
+                        sp.getparent().remove(sp)
                 except Exception:
                     pass
 
@@ -1348,7 +1395,8 @@ def build_clean_index_slide(slide, edited_chapters):
     for shp in shapes_to_remove:
         try:
             sp = shp._element
-            sp.getparent().remove(sp)
+            if sp.getparent() is not None:
+                sp.getparent().remove(sp)
         except Exception:
             pass
 
@@ -1383,16 +1431,10 @@ def build_clean_index_slide(slide, edited_chapters):
 
         r0 = p_t.add_run()
         r0.text = f"{ch_num_str} "
-        r0.font.name = FONT_NAME
-        r0.font.size = Pt(font_sz_pt)
-        r0.font.bold = True
-        r0.font.color.rgb = RED_RGB
-
         r1 = p_t.add_run()
         r1.text = clean_title
-        r1.font.name = FONT_NAME
-        r1.font.size = Pt(font_sz_pt)
-        r1.font.bold = True
+        force_meiryo_on_paragraph(p_t, font_size_pt=font_sz_pt, bold=True)
+        r0.font.color.rgb = RED_RGB
         r1.font.color.rgb = NAVY_RGB
 
         p_box = slide.shapes.add_textbox(page_x, row_y, Pt(80.0), Pt(step_y_pt))
@@ -1407,28 +1449,21 @@ def build_clean_index_slide(slide, edited_chapters):
         p_p.alignment = PP_ALIGN.LEFT
         r_p = p_p.add_run()
         r_p.text = f"P{ch_page_num}"
-        r_p.font.name = FONT_NAME
-        r_p.font.size = Pt(font_sz_pt)
-        r_p.font.bold = True
-        r_p.font.color.rgb = NAVY_RGB
+        force_meiryo_on_paragraph(p_p, font_size_pt=font_sz_pt, bold=True, color_rgb=NAVY_RGB)
 
 
+# ★タイトル前の数字は赤（#d7000f）、章タイトルは24pt・メイリオ★
 def format_chapter_title_paragraph(p, ch_num, ch_title):
     clean_title = clean_chapter_title(ch_title)
-    ch_pt = Pt(RULES_CONFIG["typography"]["chapter_title_pt"])
+    ch_pt = float(RULES_CONFIG["typography"]["chapter_title_pt"])
     p.text = ""
     r0 = p.add_run()
     r0.text = f"{ch_num} "
-    r0.font.color.rgb = RED_RGB
-    r0.font.name = FONT_NAME
-    r0.font.size = ch_pt
-    r0.font.bold = True
-
     r1 = p.add_run()
     r1.text = clean_title
-    r1.font.name = FONT_NAME
-    r1.font.size = ch_pt
-    r1.font.bold = True
+    force_meiryo_on_paragraph(p, font_size_pt=ch_pt, bold=True)
+    r0.font.color.rgb = RED_RGB
+    r1.font.color.rgb = NAVY_RGB
 
 
 def process_paragraph_runs(p, replace_map, chapter_num=None, chapter_title=None, is_cover=False):
@@ -1462,10 +1497,9 @@ def process_paragraph_runs(p, replace_map, chapter_num=None, chapter_title=None,
     if p.text:
         p.text = sanitize_text_empty_lines(p.text)
 
-    if not is_cover and p.text and len(p.text.strip()) > 5:
+    if not is_cover and p.text and len(p.text.strip()) > 0:
         if not any(tag in p.text for tag in ["[[章タイトル]]", "STEP", "P1", "P2", "□"]):
-            for r in p.runs:
-                r.font.name = FONT_NAME
+            force_meiryo_on_paragraph(p)
 
 
 def process_slide_shapes(slide, replace_map, chapter_num=None, chapter_title=None, is_cover=False):
@@ -1525,7 +1559,8 @@ def process_slide_shapes(slide, replace_map, chapter_num=None, chapter_title=Non
     for shp in shapes_to_remove:
         try:
             sp = shp._element
-            sp.getparent().remove(sp)
+            if sp.getparent() is not None:
+                sp.getparent().remove(sp)
         except Exception:
             pass
 
@@ -1541,7 +1576,7 @@ with st.sidebar:
     with st.expander("📋 資料制作ルール定義書（適用中）", expanded=False):
         st.markdown(f"""
         - **フォント**: {FONT_NAME}（章タイトル {RULES_CONFIG['typography']['chapter_title_pt']}pt / 大見出し {RULES_CONFIG['typography']['heading_min_pt']}〜{RULES_CONFIG['typography']['heading_max_pt']}pt / 本文 {RULES_CONFIG['typography']['body_min_pt']}〜{RULES_CONFIG['typography']['body_max_pt']}pt / 表 {RULES_CONFIG['typography']['table_min_pt']}〜{RULES_CONFIG['typography']['table_max_pt']}pt / 注釈 {RULES_CONFIG['typography']['note_pt']}pt）
-        - **色**: 赤 `#{RED_HEX}` / 濃紺 `#{NAVY_HEX}` / サブ `#{SLATE_HEX}` / 表内罫線 `#{RULES_CONFIG['colors']['border_inner']}`（外枠なし）
+        - **色**: 赤 `#{RED_HEX}` / 濃紺 `#{NAVY_HEX}` / サブ `#{SLATE_HEX}` / 表内罫線 `#{RULES_CONFIG['colors']['border_inner']}`（外枠・ヘッダー下線なし）
         - **タイトル・上限**: 表紙 {RULES_CONFIG['limits']['cover_title_min']}〜{RULES_CONFIG['limits']['cover_title_max']}文字目安 / 章見出し {RULES_CONFIG['limits']['chapter_title_target']}文字前後 / 主要見出し {RULES_CONFIG['limits']['main_item_max']}文字以内 / ステップ最大 {RULES_CONFIG['limits']['max_steps']}枠
         """)
 
@@ -1782,9 +1817,9 @@ with col_btn1:
                        - 表紙タイトル（suggested_doc_title）: 25〜35文字以内を目安とし、体言止めまたは「〜に向けた計画・分析」などに整える。口語や「〜について」は避ける。
                        - 章タイトル（chapter_title）: 先頭に「01 」等の番号はコード側で付与するため含めない。15文字前後を目安とする。
                        - 主要見出し（main_item）: 15文字以内。結論や要点を端的に書く。
-                       - 文末や見出し・本文の末尾に不要なコロン「：」や「:」を付けない。
+                       - 文末や見出し・本文の末尾に不要なコロン「：」や「:」を絶対に付けない。
                     2. 事実と推測・入力厳守ルール:
-                       - 元メモにある数値・事実はそのまま残し、分析や考察は「〜可能性がある」「〜とみられる」のように区別する。
+                       - 元メモにある数値・事実はそのまま残し、分析・考察は「〜可能性がある」「〜とみられる」のように区別する。
                        - 元メモに書かれていない「税込・税別」や「感染症」などの言葉を勝手に追加しない（メモに「衛生面でも問題がある」とある場合は「衛生面の懸念・問題」のように表記する）。
                        - 入力された施策・数値・固有名詞・5つの企画は勝手に削らない。他案件の情報は一切混ぜない。
                     3. レイアウト選定ルール:
@@ -2086,10 +2121,12 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     "[[更新日]]": today_str
                 }
                 process_slide_shapes(cover_slide, cover_map, is_cover=True)
+                apply_meiryo_to_slide(cover_slide, skip_chapter_title=True)
 
                 # 2. 目次スライド
                 index_slide = duplicate_slide_safe(prs, 1)
                 build_clean_index_slide(index_slide, edited_chapters)
+                apply_meiryo_to_slide(index_slide, skip_chapter_title=True)
 
                 inserted_image_report = []
 
@@ -2179,6 +2216,14 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                         format_chart_slide_left_column(ch_slide)
                     else:
                         format_text_or_image_slide_layout(ch_slide, assigned_imgs, captions)
+
+                    # 章タイトル段落（数字赤・24pt・メイリオ）を再確定し、全テキストにメイリオを適用
+                    for shp in ch_slide.shapes:
+                        if shp.has_text_frame:
+                            for p in shp.text_frame.paragraphs:
+                                if p.text.startswith(f"{ch_num_str} "):
+                                    format_chapter_title_paragraph(p, ch_num_str, clean_ch_title)
+                    apply_meiryo_to_slide(ch_slide, skip_chapter_title=True)
 
                     if len(assigned_imgs) > 0 and not should_draw_chart:
                         for af in assigned_imgs:
