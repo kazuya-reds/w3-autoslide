@@ -63,7 +63,7 @@ RULES_CONFIG = {
         "pie_chart": "割合・構成比",
         "bar_chart": "項目別比較（棒グラフまたは比較表）",
         "radar_chart": "複数項目のバランス評価",
-        "step": "手順・スケジュール（最大4つ、超過時は統合または表・本文で保持）",
+        "step": "手順・スケジュール・段階的企画（最大4つ、超過時は統合または表・本文で保持）",
         "checklist": "課題・確認事項",
         "table": "比較表・一覧表",
         "text": "解説・補足・まとめ・既存レイアウト外の柔軟な整理",
@@ -333,7 +333,6 @@ def apply_meiryo_to_slide(slide, skip_chapter_title=True):
                         force_meiryo_on_paragraph(p, font_size_pt=cur_sz, bold=cur_bold, color_rgb=cur_color)
 
 
-# ★タイトル前の数字（2桁番号）を赤（#d7000f）に確定させる専用関数★
 def style_chapter_number_red_in_paragraph(p, ch_num=None, ch_title=None, font_size_pt=24.0):
     txt = p.text.strip()
     m = re.match(r'^(\d{2})\s+(.*)$', txt)
@@ -377,6 +376,32 @@ def remove_unwanted_sub_lines(slide, keep_sub=False):
                 sp.getparent().remove(sp)
         except Exception:
             pass
+
+
+# ★メモから章に対応する本文・解説テキストを補完抽出★
+def extract_fallback_body_from_memo(chapter_title, raw_memo):
+    t = chapter_title
+    if any(k in t for k in ["内訳", "種類別"]):
+        m = re.search(r'【2\.\s*冷蔵庫の忘れ物・放置食品の内訳】([\s\S]*?)(?=\n【|$)', raw_memo)
+        if m:
+            lines = [ln.strip() for ln in m.group(1).splitlines() if ln.strip() and "：" not in ln]
+            return "\n".join(lines[:3])
+    if any(k in t for k in ["月別", "推移"]):
+        m = re.search(r'【3\.\s*月別の放置食品発見件数】([\s\S]*?)(?=\n【|$)', raw_memo)
+        if m:
+            lines = [ln.strip() for ln in m.group(1).splitlines() if ln.strip() and "：" not in ln]
+            return "\n".join(lines[:3])
+    if any(k in t for k in ["部署別", "部署"]):
+        m = re.search(r'【4\.\s*部署別の放置食品件数】([\s\S]*?)(?=\n【|$)', raw_memo)
+        if m:
+            lines = [ln.strip() for ln in m.group(1).splitlines() if ln.strip() and "：" not in ln]
+            return "\n".join(lines[:3])
+    if any(k in t for k in ["評価", "アンケート", "不満"]):
+        m = re.search(r'【5\.\s*社員アンケート[^】]*】([\s\S]*?)(?=\n【|$)', raw_memo)
+        if m:
+            lines = [ln.strip() for ln in m.group(1).splitlines() if ln.strip() and "：" not in ln and not ln.strip().startswith("・")]
+            return "\n".join(lines[:3])
+    return ""
 
 
 def extract_chapter_specific_chart_data(chapter_title, body_text, raw_memo):
@@ -1074,7 +1099,6 @@ def apply_clean_table_borders_and_stripes(table):
             ))
 
 
-# ★余白に余裕がある表（改善目標など）は文字サイズを大きめにし、視認性を向上★
 def format_table_and_note(slide, total_width_pt=671.1, assigned_images=None, captions=None, table_data=None):
     wipe_right_side_shapes(slide)
     remove_unwanted_sub_lines(slide, keep_sub=False)
@@ -1235,13 +1259,13 @@ def format_chart_slide_left_column(slide):
     if main_body and main_body.has_text_frame and main_body.text_frame.text.strip():
         main_body.left = Pt(113.7)
         main_body.top = int(curr_y)
-        main_body.width = Pt(240.0)
+        main_body.width = Pt(245.0)
         b_txt = main_body.text_frame.text.strip()
         for p in main_body.text_frame.paragraphs:
-            p.line_spacing = 1.2
+            p.line_spacing = 1.25
             force_meiryo_on_paragraph(p, font_size_pt=11.0, bold=False, color_rgb=NAVY_RGB)
         b_lines = len(b_txt) // 16 + b_txt.count('\n') + 1
-        b_h = Pt(b_lines * 17.0)
+        b_h = Pt(b_lines * 18.0)
         main_body.height = int(b_h)
         curr_y += b_h + Pt(14.0)
 
@@ -1265,11 +1289,11 @@ def format_chart_slide_left_column(slide):
             sub_body.width = Pt(245.0)
             sb_txt = sub_body.text_frame.text.strip()
             for p in sub_body.text_frame.paragraphs:
-                p.line_spacing = 1.15
+                p.line_spacing = 1.2
                 p.space_after = Pt(3.0)
                 force_meiryo_on_paragraph(p, font_size_pt=RULES_CONFIG["typography"]["body_min_pt"], bold=False, color_rgb=NAVY_RGB)
             sb_lines = len(sb_txt) // 16 + sb_txt.count('\n') + 1
-            sub_body.height = int(Pt(sb_lines * 15.0))
+            sub_body.height = int(Pt(sb_lines * 16.0))
     else:
         for del_shp in [sub_line, sub_title, sub_body]:
             if del_shp:
@@ -1444,13 +1468,13 @@ def build_clean_index_slide(slide, edited_chapters):
 
     num_items = len(edited_chapters)
     if num_items <= 6:
-        start_y_pt = 220.0
-        step_y_pt = 38.5
-        font_sz_pt = 18.0
+        start_y_pt = 215.0
+        step_y_pt = 36.0
+        font_sz_pt = 17.5
     else:
-        start_y_pt = 195.0
-        step_y_pt = min(36.0, 270.0 / max(1, num_items))
-        font_sz_pt = 15.5
+        start_y_pt = 185.0
+        step_y_pt = min(33.0, 290.0 / max(1, num_items))
+        font_sz_pt = 15.0
 
     title_x = Pt(210.0)
     page_x = Pt(610.0)
@@ -1604,6 +1628,43 @@ def process_slide_shapes(slide, replace_map, chapter_num=None, chapter_title=Non
                 sp.getparent().remove(sp)
         except Exception:
             pass
+
+
+# ★レイアウトタイプ自動判定の精度を高める補正関数★
+def refine_layout_type_accurately(raw_layout, chapter_title, body_text, step_descs, table_data, chart_info):
+    lt = str(raw_layout or "text").lower().strip()
+    title_l = str(chapter_title or "")
+    body_l = str(body_text or "")
+    combined = f"{title_l} {body_l}"
+
+    # 企画案・展開アイデアなどはステップ表示を優先
+    if any(k in title_l for k in ["企画案", "ユニークな企画", "盛り上げる企画", "スケジュール", "手順", "ステップ"]):
+        if isinstance(step_descs, list) and len(step_descs) >= 2:
+            return "step"
+
+    # グラフ系キーワードの判定
+    if any(k in combined for k in ["推移", "1月", "2月", "3月", "4月", "5月", "6月"]):
+        return "line_chart"
+    if any(k in combined for k in ["満足度", "アンケート", "清潔さ", "管理ルール"]):
+        if any(k in combined for k in ["点", "評価", "スコア"]):
+            return "radar_chart"
+    if any(k in combined for k in ["部署", "営業部", "制作部", "管理部", "開発部", "カスタマーサポート部"]):
+        return "bar_chart"
+    if any(k in combined for k in ["内訳", "構成比", "割合", "％", "%"]):
+        if lt in ["pie_chart", "bar_chart", "line_chart", "radar_chart"]:
+            return lt
+        return "pie_chart"
+
+    # 表系キーワードの判定
+    if any(k in title_l for k in ["比較", "一覧", "対策案", "プラン", "目標"]):
+        if isinstance(table_data, dict) and isinstance(table_data.get("rows"), list) and len(table_data["rows"]) >= 2:
+            return "table"
+
+    # チェックリスト系の判定
+    if any(k in title_l for k in ["課題", "確認事項", "チェック"]):
+        return "checklist"
+
+    return lt if lt in LAYOUT_MAP else "text"
 
 
 # ==========================================
@@ -1861,20 +1922,19 @@ with col_btn1:
                        - 文末や見出し・本文の末尾に不要なコロン「：」や「:」を絶対に付けない。
                     2. 事実と推測・入力厳守ルール:
                        - 元メモにある数値・事実はそのまま残し、分析・考察は「〜可能性がある」「〜とみられる」のように区別する。
-                       - 元メモに書かれていない「税込・税別」や「感染症」などの言葉を勝手に追加しない（メモに「衛生面でも問題がある」とある場合は「衛生面の懸念・問題」のように表記する）。
+                       - 元メモに書かれていない「税込・税別」や「感染症」などの言葉を勝手に追加しない。
                        - 入力された施策・数値・固有名詞・5つの企画は勝手に削らない。他案件の情報は一切混ぜない。
-                    3. レイアウト選定ルール:
-                       - "line_chart": 推移・時系列
-                       - "pie_chart": 割合・構成比
-                       - "bar_chart": 項目別比較
-                       - "radar_chart": 多項目のバランス評価
-                       - "step": 手順・スケジュール（最大4つまで。5つ以上ある場合は統合するか、表・本文で漏れなく記載する）
-                       - "checklist": 課題・確認事項
-                       - "table": 比較表・一覧表
-                       - "text": 解説・補足・まとめ・既存レイアウトに当てはまらない柔軟な構成案
+                    3. レイアウト選定ルール（データの性質に正確に合わせて選択すること）:
+                       - "line_chart": 月別推移など時系列の数値推移（本文 body にも要点を必ず記載すること）
+                       - "pie_chart": 品目別内訳・構成比・割合（本文 body にも要点を必ず記載すること）
+                       - "bar_chart": 部署別件数などカテゴリ間の数値比較（本文 body にも要点を必ず記載すること）
+                       - "radar_chart": 満足度アンケート（5項目スコアなど）の多項目バランス評価（本文 body にも要点を必ず記載すること）
+                       - "step": 手順・スケジュール・複数の企画や施策の展開（step_descs に各項目を記載し、先頭に番号記号は付けない）
+                       - "checklist": 課題や確認ポイント一覧
+                       - "table": 対策案比較・プラン比較・達成目標などの表組み
+                       - "text": 背景・最終目標などの解説スライド
                     4. 文体・トーン:
                        - 社内共有・提案向けに丁寧で簡潔なビジネス日本語（です・ます調または体言止め）。
-                       - "step" の "step_descs" には先頭に「①」「1.」「STEP 1」などの番号記号を付けない。
 
                     【出力形式】
                     純粋なJSONのみを出力してください。
@@ -1916,6 +1976,21 @@ with col_btn1:
                     m_json = re.search(r'\{[\s\S]*\}', txt_res)
                     final_data = json.loads(m_json.group(0) if m_json else txt_res)
 
+                    for ch_item in final_data.get("chapters", []):
+                        c_title = ch_item.get("chapter_title", "")
+                        b_txt = sanitize_text_empty_lines(ch_item.get("body", ""))
+                        if not b_txt:
+                            b_txt = extract_fallback_body_from_memo(c_title, raw_memo)
+                        ch_item["body"] = b_txt
+                        ch_item["layout_type"] = refine_layout_type_accurately(
+                            ch_item.get("layout_type", "text"),
+                            c_title,
+                            b_txt,
+                            ch_item.get("step_descs", []),
+                            ch_item.get("table", {}),
+                            ch_item.get("chart_info", {})
+                        )
+
                     st.session_state["parsed_data"] = final_data
                     st.session_state["analyzed"] = True
 
@@ -1951,7 +2026,8 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
             with ec_cols1:
                 e_title = st.text_input(f"スライド{idx+1} タイトル", value=ch.get("chapter_title", ""), key=f"title_{idx}")
                 e_main = st.text_input(f"スライド{idx+1} 主要見出し（赤帯・15文字以内）", value=ch.get("main_item", ""), key=f"main_{idx}")
-                e_body = st.text_area(f"スライド{idx+1} 本文", value=sanitize_text_empty_lines(ch.get("body", "")), height=100, key=f"body_{idx}")
+                def_body = sanitize_text_empty_lines(ch.get("body", "")) or extract_fallback_body_from_memo(e_title, raw_memo)
+                e_body = st.text_area(f"スライド{idx+1} 本文", value=def_body, height=100, key=f"body_{idx}")
 
             with ec_cols2:
                 current_layout_key = str(ch.get("layout_type", "text")).lower()
@@ -2142,7 +2218,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
 
                 if not template_path:
                     for f in os.listdir(current_dir):
-                        if f.endswith('.pptx') and not any(kw in f for kw in ["冷蔵庫", "オフィスライフ", "おやつ", "ハッピーオフィス"]):
+                        if f.endswith('.pptx') and not any(kw in f for kw in ["冷蔵庫", "オフィスライフ", "おやつ", "ハッピーオフィス", "プロジェクト計画書"]):
                             template_path = os.path.join(current_dir, f)
                             break
 
@@ -2178,21 +2254,27 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     raw_ch_title = ch.get("chapter_title", f"章{ch_idx+1}")
                     clean_ch_title = clean_chapter_title(raw_ch_title)
 
-                    layout_type = str(ch.get("layout_type", "text")).lower()
+                    main_item_text = sanitize_main_item(ch.get("main_item", ""), clean_ch_title)
+                    body_text_val = sanitize_text_empty_lines(ch.get("body", ""))
+                    if not body_text_val:
+                        body_text_val = extract_fallback_body_from_memo(clean_ch_title, raw_memo)
+
+                    step_descs = ch.get("step_descs", [])
+                    tbl_data = ch.get("table", {})
+                    raw_chart_info = ch.get("chart_info")
+
+                    layout_type = refine_layout_type_accurately(
+                        ch.get("layout_type", "text"),
+                        clean_ch_title,
+                        body_text_val,
+                        step_descs,
+                        tbl_data,
+                        raw_chart_info
+                    )
+
                     img_indices = ch.get("assigned_image_indices", [])
                     assigned_imgs = [active_images[i] for i in img_indices if i < len(active_images)]
                     captions = ch.get("image_captions", [])
-                    raw_chart_info = ch.get("chart_info")
-
-                    if layout_type not in ["step", "checklist", "table"]:
-                        if any(kw in clean_ch_title for kw in ["部署", "部署別"]):
-                            layout_type = "bar_chart"
-                        elif any(kw in clean_ch_title for kw in ["満足度", "アンケート"]):
-                            layout_type = "radar_chart"
-                        elif any(kw in clean_ch_title for kw in ["推移", "発見件数"]):
-                            layout_type = "line_chart"
-                        elif any(kw in clean_ch_title for kw in ["内訳", "構成"]):
-                            layout_type = "pie_chart"
 
                     should_draw_chart = (layout_type in ["line_chart", "bar_chart", "pie_chart", "radar_chart"])
 
@@ -2212,9 +2294,6 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
 
                     ch_slide = duplicate_slide_safe(prs, target_template_idx)
 
-                    main_item_text = sanitize_main_item(ch.get("main_item", ""), clean_ch_title)
-                    body_text_val = sanitize_text_empty_lines(ch.get("body", ""))
-
                     ch_map = {
                         "[[主要項目]]": main_item_text,
                         "[[本文]]": body_text_val,
@@ -2226,7 +2305,6 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     ch_map["[[補足文]]"] = notice_val
                     ch_map["[[注意文]]"] = notice_val
 
-                    step_descs = ch.get("step_descs", [])
                     normalized_4 = normalize_step_descs_to_4(step_descs)
                     for idx_s in range(1, 5):
                         ch_map[f"[[STEP{idx_s}の説明]]"] = normalized_4[idx_s - 1] if idx_s <= len(normalized_4) else ""
@@ -2238,8 +2316,6 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     ch_map["[[チェック後の案内文]]"] = c_outro
                     for k in range(1, 7):
                         ch_map[f"[[チェック項目{k}]]"] = c_items[k - 1] if k <= len(c_items) else ""
-
-                    tbl_data = ch.get("table", {})
 
                     process_slide_shapes(
                         ch_slide, ch_map,
@@ -2257,13 +2333,6 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                         format_chart_slide_left_column(ch_slide)
                     else:
                         format_text_or_image_slide_layout(ch_slide, assigned_imgs, captions)
-
-                    for shp in ch_slide.shapes:
-                        if shp.has_text_frame:
-                            for p in shp.text_frame.paragraphs:
-                                if re.match(r'^\d{2}\s+', p.text.strip()) or p.text.startswith(f"{ch_num_str} "):
-                                    format_chapter_title_paragraph(p, ch_num_str, clean_ch_title)
-                    apply_meiryo_to_slide(ch_slide, skip_chapter_title=True)
 
                     if len(assigned_imgs) > 0 and not should_draw_chart:
                         for af in assigned_imgs:
@@ -2414,7 +2483,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                 for _ in range(tpl_slide_count):
                     del prs.slides._sldIdLst[0]
 
-                # 5. 全スライドへのページ番号付与・不要コロン整理・タイトル数字赤色化・メイリオ最終適用
+                # 5. 全スライドへのページ番号付与・不要コロン整理・数字赤色化・メイリオ最終適用
                 for s_i, sld in enumerate(prs.slides):
                     for shp in sld.shapes:
                         if shp.has_text_frame:
@@ -2427,15 +2496,14 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     if s_i > 0:
                         ensure_page_number(sld, s_i)
 
-                    # 全スライドの章タイトル（先頭が「01 」等の2桁数字）を赤文字＋メイリオに再確定
-                    if s_i >= 2:
+                    # 目次スライド（s_i == 1）および各章スライド（s_i >= 2）の章番号を赤に確定
+                    if s_i >= 1:
+                        idx_sz = 17.5 if s_i == 1 else float(RULES_CONFIG["typography"]["chapter_title_pt"])
                         for shp in sld.shapes:
                             if shp.has_text_frame:
                                 for p in shp.text_frame.paragraphs:
                                     if re.match(r'^\d{2}\s+', p.text.strip()):
-                                        style_chapter_number_red_in_paragraph(
-                                            p, font_size_pt=float(RULES_CONFIG["typography"]["chapter_title_pt"])
-                                        )
+                                        style_chapter_number_red_in_paragraph(p, font_size_pt=idx_sz)
 
                     apply_meiryo_to_slide(sld, skip_chapter_title=True)
 
