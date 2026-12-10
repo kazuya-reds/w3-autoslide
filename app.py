@@ -303,7 +303,7 @@ def force_meiryo_on_paragraph(p, font_size_pt=None, bold=None, color_rgb=None):
         _set_run_explicit_style(r, color_rgb=color_rgb, font_size_pt=font_size_pt, bold=bold)
 
 
-def apply_meiryo_to_slide(slide, skip_chapter_title=True):
+def apply_meiryo_to_slide(slide, skip_chapter_title=False):
     for shp in slide.shapes:
         if shp.has_text_frame:
             for p in shp.text_frame.paragraphs:
@@ -378,7 +378,6 @@ def remove_unwanted_sub_lines(slide, keep_sub=False):
             pass
 
 
-# ★メモから章に対応する本文・解説テキストを補完抽出★
 def extract_fallback_body_from_memo(chapter_title, raw_memo):
     t = chapter_title
     if any(k in t for k in ["内訳", "種類別"]):
@@ -1630,19 +1629,16 @@ def process_slide_shapes(slide, replace_map, chapter_num=None, chapter_title=Non
             pass
 
 
-# ★レイアウトタイプ自動判定の精度を高める補正関数★
 def refine_layout_type_accurately(raw_layout, chapter_title, body_text, step_descs, table_data, chart_info):
     lt = str(raw_layout or "text").lower().strip()
     title_l = str(chapter_title or "")
     body_l = str(body_text or "")
     combined = f"{title_l} {body_l}"
 
-    # 企画案・展開アイデアなどはステップ表示を優先
     if any(k in title_l for k in ["企画案", "ユニークな企画", "盛り上げる企画", "スケジュール", "手順", "ステップ"]):
         if isinstance(step_descs, list) and len(step_descs) >= 2:
             return "step"
 
-    # グラフ系キーワードの判定
     if any(k in combined for k in ["推移", "1月", "2月", "3月", "4月", "5月", "6月"]):
         return "line_chart"
     if any(k in combined for k in ["満足度", "アンケート", "清潔さ", "管理ルール"]):
@@ -1655,12 +1651,10 @@ def refine_layout_type_accurately(raw_layout, chapter_title, body_text, step_des
             return lt
         return "pie_chart"
 
-    # 表系キーワードの判定
     if any(k in title_l for k in ["比較", "一覧", "対策案", "プラン", "目標"]):
         if isinstance(table_data, dict) and isinstance(table_data.get("rows"), list) and len(table_data["rows"]) >= 2:
             return "table"
 
-    # チェックリスト系の判定
     if any(k in title_l for k in ["課題", "確認事項", "チェック"]):
         return "checklist"
 
@@ -2238,7 +2232,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     "[[更新日]]": today_str
                 }
                 process_slide_shapes(cover_slide, cover_map, is_cover=True)
-                apply_meiryo_to_slide(cover_slide, skip_chapter_title=True)
+                apply_meiryo_to_slide(cover_slide, skip_chapter_title=False)
 
                 # 2. 目次スライド
                 index_slide = duplicate_slide_safe(prs, 1)
@@ -2496,7 +2490,8 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     if s_i > 0:
                         ensure_page_number(sld, s_i)
 
-                    # 目次スライド（s_i == 1）および各章スライド（s_i >= 2）の章番号を赤に確定
+                    apply_meiryo_to_slide(sld, skip_chapter_title=True)
+
                     if s_i >= 1:
                         idx_sz = 17.5 if s_i == 1 else float(RULES_CONFIG["typography"]["chapter_title_pt"])
                         for shp in sld.shapes:
@@ -2504,8 +2499,6 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                                 for p in shp.text_frame.paragraphs:
                                     if re.match(r'^\d{2}\s+', p.text.strip()):
                                         style_chapter_number_red_in_paragraph(p, font_size_pt=idx_sz)
-
-                    apply_meiryo_to_slide(sld, skip_chapter_title=True)
 
                 # 6. ID・GUID重複＆孤立リレーションの完全パージ
                 fix_all_xml_integrity_safe(prs)
