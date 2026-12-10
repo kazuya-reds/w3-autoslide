@@ -24,6 +24,60 @@ import math
 
 st.set_page_config(page_title="W3 AutoSlide", layout="wide")
 
+# ==========================================
+# 資料制作ルール定義（RULES_CONFIG）
+# ==========================================
+RULES_CONFIG = {
+    "colors": {
+        "primary_red": "D7000F",      # #d7000f
+        "primary_navy": "02182E",     # #02182e
+        "sub_slate": "677482",        # #677482
+        "stripe_even": "FFFFFF",      # #FFFFFF
+        "stripe_odd": "E8ECEF",       # #E8ECEF
+        "border_light": "F7F8F9",     # #f7f8f9
+        "text_dark": (2, 24, 46),     # #02182e
+        "text_white": (255, 255, 255),
+        "text_muted": (120, 120, 120),
+    },
+    "typography": {
+        "font_name": "メイリオ",
+        "chapter_title_pt": 24.0,
+        "heading_min_pt": 16.0,
+        "heading_max_pt": 22.0,
+        "body_min_pt": 10.0,
+        "body_max_pt": 15.0,
+        "table_min_pt": 8.5,
+        "table_max_pt": 10.0,
+        "note_pt": 10.0,
+    },
+    "limits": {
+        "cover_title_min": 25,
+        "cover_title_max": 35,
+        "chapter_title_target": 15,
+        "main_item_max": 15,
+        "max_steps": 4,
+    },
+    "layout_guide": {
+        "line_chart": "推移・時系列",
+        "pie_chart": "割合・構成比",
+        "bar_chart": "項目別比較（棒グラフまたは比較表）",
+        "radar_chart": "複数項目のバランス評価",
+        "step": "手順・スケジュール（最大4つ、超過時は統合または表・本文で保持）",
+        "checklist": "課題・確認事項",
+        "table": "比較表・一覧表",
+        "text": "解説・補足・まとめ・既存レイアウト外の柔軟な整理",
+    },
+}
+
+FONT_NAME = RULES_CONFIG["typography"]["font_name"]
+RED_HEX = RULES_CONFIG["colors"]["primary_red"]
+NAVY_HEX = RULES_CONFIG["colors"]["primary_navy"]
+SLATE_HEX = RULES_CONFIG["colors"]["sub_slate"]
+RED_RGB = RGBColor.from_string(RED_HEX)
+NAVY_RGB = RGBColor(*RULES_CONFIG["colors"]["text_dark"])
+WHITE_RGB = RGBColor(*RULES_CONFIG["colors"]["text_white"])
+MUTED_RGB = RGBColor(*RULES_CONFIG["colors"]["text_muted"])
+
 st.markdown("""
     <style>
     img { border-radius: 0px !important; }
@@ -33,7 +87,7 @@ st.markdown("""
         font-size: 16px !important;
     }
     button[data-testid="baseButton-primary"], div.stButton > button[kind="primary"] {
-        background-color: #ff4b4b !important;
+        background-color: #d7000f !important;
         color: #ffffff !important;
         font-weight: bold !important;
         font-size: 18px !important;
@@ -43,7 +97,7 @@ st.markdown("""
         box-shadow: 0 4px 6px rgba(0,0,0,0.15) !important;
     }
     button[data-testid="baseButton-primary"]:hover, div.stButton > button[kind="primary"]:hover {
-        background-color: #d93025 !important;
+        background-color: #b0000c !important;
         color: #ffffff !important;
     }
     </style>
@@ -151,31 +205,33 @@ def clean_step_text(text):
         str(text).strip()
     )
     cleaned = cleaned.strip()
-    # 不要な空プレースホルダー文言を除外
     if re.match(r'^(?:ステップ\s*\d+|アクション\s*\d+|項目\s*\d+)$', cleaned):
         return ""
     return cleaned
 
 
 def normalize_step_descs_to_4(step_descs):
+    max_steps = RULES_CONFIG["limits"]["max_steps"]
     cleaned_list = [clean_step_text(x) for x in (step_descs or []) if clean_step_text(x)]
     if not cleaned_list:
         return []
-    if len(cleaned_list) <= 4:
+    if len(cleaned_list) <= max_steps:
         return cleaned_list
-    first_three = cleaned_list[:3]
-    merged_fourth = " / ".join(cleaned_list[3:])
-    return first_three + [merged_fourth]
+    head_items = cleaned_list[:max_steps - 1]
+    merged_tail = " / ".join(cleaned_list[max_steps - 1:])
+    return head_items + [merged_tail]
 
 
 def sanitize_main_item(main_item, clean_ch_title):
+    max_len = RULES_CONFIG["limits"]["main_item_max"]
     main_item = str(main_item).strip() if main_item else ""
-    if not main_item or len(main_item) > 18 or "。" in main_item or "、" in main_item:
+    if not main_item or len(main_item) > max_len or "。" in main_item or "、" in main_item:
         first_part = re.split(r'[。\n、,]', main_item)[0].strip()
-        if 2 <= len(first_part) <= 15:
+        if 2 <= len(first_part) <= max_len:
             main_item = first_part
         else:
-            main_item = clean_ch_title[:12] if clean_ch_title else "主要ポイント"
+            target_len = RULES_CONFIG["limits"]["chapter_title_target"]
+            main_item = clean_ch_title[:target_len] if clean_ch_title else "主要ポイント"
     return main_item
 
 
@@ -329,10 +385,10 @@ def ensure_page_number(slide, page_num):
         p = tf.paragraphs[0]
         p.text = str(page_num)
         p.alignment = PP_ALIGN.RIGHT
-        p.font.name = "メイリオ"
+        p.font.name = FONT_NAME
         p.font.size = Pt(14)
         p.font.bold = True
-        p.font.color.rgb = RGBColor(2, 24, 46)
+        p.font.color.rgb = NAVY_RGB
     else:
         txBox = slide.shapes.add_textbox(Pt(623.8), Pt(548.1), Pt(189.4), Pt(31.6))
         tf = txBox.text_frame
@@ -344,10 +400,10 @@ def ensure_page_number(slide, page_num):
         p = tf.paragraphs[0]
         p.text = str(page_num)
         p.alignment = PP_ALIGN.RIGHT
-        p.font.name = "メイリオ"
+        p.font.name = FONT_NAME
         p.font.size = Pt(14)
         p.font.bold = True
-        p.font.color.rgb = RGBColor(2, 24, 46)
+        p.font.color.rgb = NAVY_RGB
 
 
 def fix_all_xml_integrity_safe(prs):
@@ -400,7 +456,7 @@ def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
             for child in list(defRPr):
                 if child.tag.endswith('ea') or child.tag.endswith('latin'):
                     defRPr.remove(child)
-            defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="メイリオ"/>'))
+            defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="{FONT_NAME}"/>'))
             defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="Meiryo"/>'))
 
             for r in p.runs:
@@ -412,7 +468,7 @@ def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
                 for child in list(rPr):
                     if child.tag.endswith('ea') or child.tag.endswith('latin'):
                         rPr.remove(child)
-                rPr.append(parse_xml(f'<a:ea {ns_a} typeface="メイリオ"/>'))
+                rPr.append(parse_xml(f'<a:ea {ns_a} typeface="{FONT_NAME}"/>'))
                 rPr.append(parse_xml(f'<a:latin {ns_a} typeface="Meiryo"/>'))
 
     if chart.has_legend and chart.legend:
@@ -425,7 +481,7 @@ def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
                 for child in list(defRPr):
                     if child.tag.endswith('ea') or child.tag.endswith('latin'):
                         defRPr.remove(child)
-                defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="メイリオ"/>'))
+                defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="{FONT_NAME}"/>'))
                 defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="Meiryo"/>'))
         except Exception:
             pass
@@ -449,7 +505,7 @@ def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
                     if tag_name in ['solidFill', 'ea', 'latin']:
                         defRPr.remove(child)
                 defRPr.append(parse_xml(f'<a:solidFill {ns_a}><a:srgbClr val="FFFFFF"/></a:solidFill>'))
-                defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="メイリオ"/>'))
+                defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="{FONT_NAME}"/>'))
                 defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="Meiryo"/>'))
     except Exception:
         pass
@@ -466,7 +522,7 @@ def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
                     for child in list(defRPr):
                         if child.tag.endswith('ea') or child.tag.endswith('latin'):
                             defRPr.remove(child)
-                    defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="メイリオ"/>'))
+                    defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="{FONT_NAME}"/>'))
                     defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="Meiryo"/>'))
         except (ValueError, AttributeError):
             pass
@@ -486,7 +542,7 @@ def force_meiryo_and_style_on_chart(chart, font_size_pt=9):
                 for child in list(defRPr):
                     if child.tag.endswith('ea') or child.tag.endswith('latin'):
                         defRPr.remove(child)
-                defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="メイリオ"/>'))
+                defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="{FONT_NAME}"/>'))
                 defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="Meiryo"/>'))
     except Exception:
         pass
@@ -540,12 +596,11 @@ def insert_slide_picture_safe(slide, assigned_images, captions=None, max_w_pt=35
         p = tf.paragraphs[0]
         p.text = captions[0]
         p.alignment = PP_ALIGN.CENTER
-        p.font.size = Pt(9.5)
-        p.font.name = "メイリオ"
-        p.font.color.rgb = RGBColor(120, 120, 120)
+        p.font.size = Pt(RULES_CONFIG["typography"]["note_pt"])
+        p.font.name = FONT_NAME
+        p.font.color.rgb = MUTED_RGB
 
 
-# ★不要なSTEP枠（テキストが空のSTEP 4など）をスライドから完全削除★
 def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, captions=None):
     wipe_right_side_shapes(slide)
     has_image = bool(assigned_images and len(assigned_images) > 0)
@@ -596,7 +651,7 @@ def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, c
         tf_b.word_wrap = True
         tf_b.text = clean_body
         for p in tf_b.paragraphs:
-            p.font.name = "メイリオ"
+            p.font.name = FONT_NAME
             p.font.size = Pt(11.0) if has_image else Pt(11.5)
             p.line_spacing = 1.2
 
@@ -667,10 +722,10 @@ def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, c
                     tf.vertical_anchor = MSO_ANCHOR.MIDDLE
                     for p in tf.paragraphs:
                         p.font.size = font_size_step
-                        p.font.name = "メイリオ"
+                        p.font.name = FONT_NAME
                         for r in p.runs:
                             r.font.size = font_size_step
-                            r.font.name = "メイリオ"
+                            r.font.name = FONT_NAME
 
             if k in step_badges:
                 b_shp = step_badges[k]
@@ -687,12 +742,11 @@ def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, c
                     btf.vertical_anchor = MSO_ANCHOR.MIDDLE
                     for p in btf.paragraphs:
                         p.alignment = PP_ALIGN.CENTER
-                        p.font.name = "メイリオ"
+                        p.font.name = FONT_NAME
                         p.font.size = Pt(9.0) if has_image else Pt(9.5)
                         p.font.bold = True
-                        p.font.color.rgb = RGBColor(255, 255, 255)
+                        p.font.color.rgb = WHITE_RGB
         else:
-            # 不要なステップ枠（STEP 4など）をスライドから完全削除
             for rem_shp in [step_badges.get(k), step_texts.get(k)]:
                 if rem_shp is not None:
                     try:
@@ -774,12 +828,12 @@ def format_checklist_slide(slide, assigned_images=None, captions=None):
         num_items = max(1, len(valid_paras))
 
         for p in tf.paragraphs:
-            p.font.name = "メイリオ"
+            p.font.name = FONT_NAME
             p.font.size = Pt(10.5) if has_image else Pt(12.0)
             p.line_spacing = 1.25 if has_image else 1.3
             p.space_after = Pt(6.0) if has_image else Pt(8.0)
             for r in p.runs:
-                r.font.name = "メイリオ"
+                r.font.name = FONT_NAME
                 r.font.size = Pt(10.5) if has_image else Pt(12.0)
 
         effective_items_h = Pt(num_items * (24.0 if has_image else 28.0))
@@ -809,13 +863,13 @@ def apply_clean_table_borders_and_stripes(table):
         tblPr.attrib['bandRow'] = '1'
         tblPr.attrib['bandCol'] = '0'
 
-    header_bg = "677482"
-    row_even_bg = "FFFFFF"
-    row_odd_bg = "E8ECEF"
+    header_bg = SLATE_HEX                                # #677482
+    row_even_bg = RULES_CONFIG["colors"]["stripe_even"]  # #FFFFFF
+    row_odd_bg = RULES_CONFIG["colors"]["stripe_odd"]    # #E8ECEF
 
     border_header_sep = "FFFFFF"
-    border_gray = "B8C0C8"
-    border_outer = "677482"
+    border_gray = RULES_CONFIG["colors"]["border_light"] # #f7f8f9
+    border_emphasis = SLATE_HEX                          # #677482
 
     trs = tbl_el.findall('{http://schemas.openxmlformats.org/drawingml/2006/main}tr')
     num_rows = len(trs)
@@ -843,26 +897,26 @@ def apply_clean_table_borders_and_stripes(table):
                 tcPr.remove(child)
             tcPr.attrib['anchor'] = anchor_attr
 
-            l_clr = border_outer if is_first_col else (border_header_sep if is_header else border_gray)
+            l_clr = border_emphasis if is_first_col else (border_header_sep if is_header else border_gray)
             tcPr.append(parse_xml(
                 f'<a:lnL {ns_a} w="12700" cap="flat" cmpd="sng" algn="ctr">'
                 f'<a:solidFill><a:srgbClr val="{l_clr}"/></a:solidFill><a:prstDash val="solid"/></a:lnL>'
             ))
 
-            r_clr = border_outer if is_last_col else (border_header_sep if is_header else border_gray)
+            r_clr = border_emphasis if is_last_col else (border_header_sep if is_header else border_gray)
             tcPr.append(parse_xml(
                 f'<a:lnR {ns_a} w="12700" cap="flat" cmpd="sng" algn="ctr">'
                 f'<a:solidFill><a:srgbClr val="{r_clr}"/></a:solidFill><a:prstDash val="solid"/></a:lnR>'
             ))
 
-            t_clr = border_outer if (is_header or r_idx == 1) else border_gray
+            t_clr = border_emphasis if (is_header or r_idx == 1) else border_gray
             t_w = "19050" if r_idx == 1 else "12700"
             tcPr.append(parse_xml(
                 f'<a:lnT {ns_a} w="{t_w}" cap="flat" cmpd="sng" algn="ctr">'
                 f'<a:solidFill><a:srgbClr val="{t_clr}"/></a:solidFill><a:prstDash val="solid"/></a:lnT>'
             ))
 
-            b_clr = border_outer if (is_header or is_last_row) else border_gray
+            b_clr = border_emphasis if (is_header or is_last_row) else border_gray
             b_w = "19050" if is_header else "12700"
             tcPr.append(parse_xml(
                 f'<a:lnB {ns_a} w="{b_w}" cap="flat" cmpd="sng" algn="ctr">'
@@ -946,7 +1000,10 @@ def format_table_and_note(slide, total_width_pt=671.1, assigned_images=None, cap
             col_w = actual_width_pt * proportions[c]
             table.columns[c].width = int(Pt(col_w))
 
-        font_sz = Pt(8.5) if (len(table.rows) >= 6 or target_cols >= 5 or has_image) else Pt(9.5)
+        t_min = RULES_CONFIG["typography"]["table_min_pt"]
+        t_max = RULES_CONFIG["typography"]["table_max_pt"]
+        font_sz = Pt(t_min) if (len(table.rows) >= 6 or target_cols >= 5 or has_image) else Pt(t_max)
+
         for r_idx, row in enumerate(table.rows):
             for c_idx, cell in enumerate(row.cells):
                 cell.text_frame.word_wrap = True
@@ -955,23 +1012,23 @@ def format_table_and_note(slide, total_width_pt=671.1, assigned_images=None, cap
                 cell.text_frame.margin_top = Pt(4)
                 cell.text_frame.margin_bottom = Pt(4)
                 for p in cell.text_frame.paragraphs:
-                    p.font.name = "メイリオ"
+                    p.font.name = FONT_NAME
                     p.font.size = font_sz
                     if r_idx == 0:
                         p.font.bold = True
-                        p.font.color.rgb = RGBColor(255, 255, 255)
+                        p.font.color.rgb = WHITE_RGB
                     else:
                         p.font.bold = (c_idx == 0)
-                        p.font.color.rgb = RGBColor(2, 24, 46)
+                        p.font.color.rgb = NAVY_RGB
                     for r in p.runs:
-                        r.font.name = "メイリオ"
+                        r.font.name = FONT_NAME
                         r.font.size = font_sz
                         if r_idx == 0:
                             r.font.bold = True
-                            r.font.color.rgb = RGBColor(255, 255, 255)
+                            r.font.color.rgb = WHITE_RGB
                         else:
                             r.font.bold = (c_idx == 0)
-                            r.font.color.rgb = RGBColor(2, 24, 46)
+                            r.font.color.rgb = NAVY_RGB
 
         apply_clean_table_borders_and_stripes(table)
 
@@ -981,9 +1038,9 @@ def format_table_and_note(slide, total_width_pt=671.1, assigned_images=None, cap
         note_shape.width = Pt(actual_width_pt)
         if note_shape.has_text_frame:
             for p in note_shape.text_frame.paragraphs:
-                p.font.name = "メイリオ"
-                p.font.size = Pt(9.0)
-                p.font.color.rgb = RGBColor(120, 120, 120)
+                p.font.name = FONT_NAME
+                p.font.size = Pt(RULES_CONFIG["typography"]["note_pt"])
+                p.font.color.rgb = MUTED_RGB
 
     if has_image:
         insert_slide_picture_safe(slide, assigned_images, captions, max_w_pt=320, max_h_pt=260, left_pt=450, top_pt=145)
@@ -1035,11 +1092,11 @@ def format_chart_slide_left_column(slide):
         main_body.width = Pt(240.0)
         b_txt = main_body.text_frame.text.strip()
         for p in main_body.text_frame.paragraphs:
-            p.font.name = "メイリオ"
+            p.font.name = FONT_NAME
             p.font.size = Pt(11.0)
             p.line_spacing = 1.2
             for r in p.runs:
-                r.font.name = "メイリオ"
+                r.font.name = FONT_NAME
                 r.font.size = Pt(11.0)
         b_lines = len(b_txt) // 16 + b_txt.count('\n') + 1
         b_h = Pt(b_lines * 17.0)
@@ -1067,13 +1124,13 @@ def format_chart_slide_left_column(slide):
             sub_body.width = Pt(245.0)
             sb_txt = sub_body.text_frame.text.strip()
             for p in sub_body.text_frame.paragraphs:
-                p.font.name = "メイリオ"
-                p.font.size = Pt(10.0)
+                p.font.name = FONT_NAME
+                p.font.size = Pt(RULES_CONFIG["typography"]["body_min_pt"])
                 p.line_spacing = 1.15
                 p.space_after = Pt(3.0)
                 for r in p.runs:
-                    r.font.name = "メイリオ"
-                    r.font.size = Pt(10.0)
+                    r.font.name = FONT_NAME
+                    r.font.size = Pt(RULES_CONFIG["typography"]["body_min_pt"])
             sb_lines = len(sb_txt) // 16 + sb_txt.count('\n') + 1
             sub_body.height = int(Pt(sb_lines * 15.0))
     else:
@@ -1118,10 +1175,15 @@ def format_text_or_image_slide_layout(slide, assigned_images, captions=None):
     body_text = main_body.text_frame.text.strip() if (main_body and main_body.has_text_frame) else ""
     body_chars = len(body_text)
 
+    h_min = RULES_CONFIG["typography"]["heading_min_pt"]
+    h_max = RULES_CONFIG["typography"]["heading_max_pt"]
+    b_min = RULES_CONFIG["typography"]["body_min_pt"]
+    b_max = RULES_CONFIG["typography"]["body_max_pt"]
+
     if has_image:
         text_width = Pt(245.0)
         curr_y = Pt(110.0)
-        font_size_main = Pt(15.0)
+        font_size_main = Pt(h_min)
         font_size_body = Pt(11.0)
         line_spacing_body = 1.3
         line_height_val = Pt(18.0)
@@ -1138,15 +1200,15 @@ def format_text_or_image_slide_layout(slide, assigned_images, captions=None):
         text_width = Pt(660.0)
         if body_chars < 120:
             curr_y = Pt(155.0)
-            font_size_main = Pt(22.0)
-            font_size_body = Pt(16.5)
+            font_size_main = Pt(h_max)
+            font_size_body = Pt(b_max)
             line_spacing_body = 1.70
             line_height_val = Pt(26.0)
             title_bottom_gap = Pt(24.0)
         elif body_chars < 220:
             curr_y = Pt(135.0)
             font_size_main = Pt(20.0)
-            font_size_body = Pt(15.0)
+            font_size_body = Pt(b_max)
             line_spacing_body = 1.60
             line_height_val = Pt(22.0)
             title_bottom_gap = Pt(20.0)
@@ -1165,11 +1227,11 @@ def format_text_or_image_slide_layout(slide, assigned_images, captions=None):
         t_h = Pt(30.0) if font_size_main >= Pt(20.0) else Pt(26.0)
         main_title.height = int(t_h)
         for p in main_title.text_frame.paragraphs:
-            p.font.name = "メイリオ"
+            p.font.name = FONT_NAME
             p.font.size = font_size_main
             p.font.bold = True
             for r in p.runs:
-                r.font.name = "メイリオ"
+                r.font.name = FONT_NAME
                 r.font.size = font_size_main
                 r.font.bold = True
         if main_line:
@@ -1184,13 +1246,13 @@ def format_text_or_image_slide_layout(slide, assigned_images, captions=None):
         main_body.top = int(curr_y)
         main_body.width = text_width
         for p in main_body.text_frame.paragraphs:
-            p.font.name = "メイリオ"
+            p.font.name = FONT_NAME
             p.font.size = font_size_body
             p.line_spacing = line_spacing_body
             if not has_image and not has_sub:
                 p.space_after = Pt(12.0)
             for r in p.runs:
-                r.font.name = "メイリオ"
+                r.font.name = FONT_NAME
                 r.font.size = font_size_body
         b_lines = body_chars // (32 if not has_image else 16) + body_text.count('\n') + 1
         b_h = Pt(b_lines * (24.0 if font_size_body >= Pt(16.0) else 20.0))
@@ -1202,7 +1264,7 @@ def format_text_or_image_slide_layout(slide, assigned_images, captions=None):
             sub_title.top = int(curr_y)
             sub_title.width = text_width
             for p in sub_title.text_frame.paragraphs:
-                p.font.name = "メイリオ"
+                p.font.name = FONT_NAME
                 p.font.size = Pt(14.0) if not has_image else Pt(11.5)
                 p.font.bold = True
             if sub_line:
@@ -1214,13 +1276,13 @@ def format_text_or_image_slide_layout(slide, assigned_images, captions=None):
             sub_body.top = int(curr_y)
             sub_body.width = text_width
             for p in sub_body.text_frame.paragraphs:
-                p.font.name = "メイリオ"
-                p.font.size = Pt(12.5) if not has_image else Pt(10.5)
+                p.font.name = FONT_NAME
+                p.font.size = Pt(12.5) if not has_image else Pt(b_min)
                 p.line_spacing = 1.35
                 p.space_after = Pt(4.0)
                 for r in p.runs:
-                    r.font.name = "メイリオ"
-                    r.font.size = Pt(12.5) if not has_image else Pt(10.5)
+                    r.font.name = FONT_NAME
+                    r.font.size = Pt(12.5) if not has_image else Pt(b_min)
     else:
         for del_shp in [sub_line, sub_title, sub_body]:
             if del_shp:
@@ -1285,17 +1347,17 @@ def build_clean_index_slide(slide, edited_chapters):
 
         r0 = p_t.add_run()
         r0.text = f"{ch_num_str} "
-        r0.font.name = "メイリオ"
+        r0.font.name = FONT_NAME
         r0.font.size = Pt(font_sz_pt)
         r0.font.bold = True
-        r0.font.color.rgb = RGBColor(217, 48, 37)
+        r0.font.color.rgb = RED_RGB
 
         r1 = p_t.add_run()
         r1.text = clean_title
-        r1.font.name = "メイリオ"
+        r1.font.name = FONT_NAME
         r1.font.size = Pt(font_sz_pt)
         r1.font.bold = True
-        r1.font.color.rgb = RGBColor(2, 24, 46)
+        r1.font.color.rgb = NAVY_RGB
 
         p_box = slide.shapes.add_textbox(page_x, row_y, Pt(80.0), Pt(step_y_pt))
         p_box.name = f"INDEX_{idx+1}_PAGE"
@@ -1309,26 +1371,27 @@ def build_clean_index_slide(slide, edited_chapters):
         p_p.alignment = PP_ALIGN.LEFT
         r_p = p_p.add_run()
         r_p.text = f"P{ch_page_num}"
-        r_p.font.name = "メイリオ"
+        r_p.font.name = FONT_NAME
         r_p.font.size = Pt(font_sz_pt)
         r_p.font.bold = True
-        r_p.font.color.rgb = RGBColor(2, 24, 46)
+        r_p.font.color.rgb = NAVY_RGB
 
 
 def format_chapter_title_paragraph(p, ch_num, ch_title):
     clean_title = clean_chapter_title(ch_title)
+    ch_pt = Pt(RULES_CONFIG["typography"]["chapter_title_pt"])
     p.text = ""
     r0 = p.add_run()
     r0.text = f"{ch_num} "
-    r0.font.color.rgb = RGBColor(217, 48, 37)
-    r0.font.name = "メイリオ"
-    r0.font.size = Pt(20.0)
+    r0.font.color.rgb = RED_RGB
+    r0.font.name = FONT_NAME
+    r0.font.size = ch_pt
     r0.font.bold = True
 
     r1 = p.add_run()
     r1.text = clean_title
-    r1.font.name = "メイリオ"
-    r1.font.size = Pt(20.0)
+    r1.font.name = FONT_NAME
+    r1.font.size = ch_pt
     r1.font.bold = True
 
 
@@ -1366,7 +1429,7 @@ def process_paragraph_runs(p, replace_map, chapter_num=None, chapter_title=None,
     if not is_cover and p.text and len(p.text.strip()) > 5:
         if not any(tag in p.text for tag in ["[[章タイトル]]", "STEP", "P1", "P2", "□"]):
             for r in p.runs:
-                r.font.name = "メイリオ"
+                r.font.name = FONT_NAME
 
 
 def process_slide_shapes(slide, replace_map, chapter_num=None, chapter_title=None, is_cover=False):
@@ -1438,6 +1501,13 @@ with st.sidebar:
     st.header("⚙️ 設定")
     api_key = st.secrets.get("GEMINI_API_KEY", "")
     st.info("テンプレート: 資料作成テンプレート_A4横.pptx")
+
+    with st.expander("📋 資料制作ルール定義書（適用中）", expanded=False):
+        st.markdown(f"""
+        - **フォント**: {FONT_NAME}（章タイトル {RULES_CONFIG['typography']['chapter_title_pt']}pt / 大見出し {RULES_CONFIG['typography']['heading_min_pt']}〜{RULES_CONFIG['typography']['heading_max_pt']}pt / 本文 {RULES_CONFIG['typography']['body_min_pt']}〜{RULES_CONFIG['typography']['body_max_pt']}pt / 表 {RULES_CONFIG['typography']['table_min_pt']}〜{RULES_CONFIG['typography']['table_max_pt']}pt / 注釈 {RULES_CONFIG['typography']['note_pt']}pt）
+        - **色**: 赤 `#{RED_HEX}` / 濃紺 `#{NAVY_HEX}` / サブ `#{SLATE_HEX}` / 罫線 `#{RULES_CONFIG['colors']['border_light']}`
+        - **タイトル・上限**: 表紙 {RULES_CONFIG['limits']['cover_title_min']}〜{RULES_CONFIG['limits']['cover_title_max']}文字目安 / 章見出し {RULES_CONFIG['limits']['chapter_title_target']}文字前後 / 主要見出し {RULES_CONFIG['limits']['main_item_max']}文字以内 / ステップ最大 {RULES_CONFIG['limits']['max_steps']}枠
+        """)
 
     if st.button("🔄 データを初期化して最初から行う"):
         st.session_state.pop("parsed_data", None)
@@ -1645,42 +1715,46 @@ with col_btn1:
                         "client_name": client_name,
                         "doc_title": doc_title,
                         "raw_memo": raw_memo,
-                        "image_contexts": image_contexts
+                        "image_contexts": image_contexts,
+                        "rules_config": RULES_CONFIG,
                     }
 
                     single_pass_prompt = f"""
                     あなたはプレゼン資料作成のプロフェッショナルです。
-                    以下の「入力データ」のみを厳密に参照し、入力されていない他テーマの情報は一切混入させず、
+                    以下の「入力データ」および「資料制作ルール定義（rules_config）」のみを厳密に参照し、
+                    入力されていない他テーマの情報は一切混入させず、
                     入力メモにある数値・事実・項目・アイデア・目標を省略せずにプレゼンスライドJSONを作成してください。
 
                     【入力データ】
                     {json.dumps(prompt_data, ensure_ascii=False, indent=2)}
 
-                    【グラフ・表の自動選択ルール】
-                    データの性質に合わせて最適な "layout_type" を選定してください:
-                    - "line_chart": 時系列の消費額・推移データ（1月〜6月の月間推定消費額など）
-                    - "pie_chart": 構成比・シェア・割合データ（人気おやつ構成、購入場所の割合など）
-                    - "bar_chart": 部署別・項目別の比較数値（部署別おやつ消費額など）
-                    - "radar_chart": 多項目のバランス評価（満足度アンケートの5項目スコアなど）
-                    - "table": プラン比較表、実施スケジュール表、5つの展開アイデア一覧表などの比較・一覧データ
-                    - "step": 手順フロー（実際のステップ数に合わせ、不要なステップは作らない）
-                    - "checklist": 課題や確認ポイント一覧
-                    - "text": 背景・最終目標などの解説スライド
-
-                    【必須ルール】
-                    1. 入力データに存在しない項目を勝手に追加しないでください。
-                    2. 部署別消費額は "bar_chart" を選定してください。
-                    3. 満足度アンケート（味の満足度・価格の満足度・種類の豊富さ・購入のしやすさ・健康面への配慮）は "radar_chart" を選定してください。
-                    4. 今後の展開アイデア（①月替わりおやつ、②おやつ総選挙、③ご当地おやつフェア、④おやつ交換会、⑤午後3時のリフレッシュタイム）は、それぞれの企画名と具体内容を省略せずにすべて掲載してください。
-                    5. "step" の "step_descs" には必要なステップ数分だけ文字列を入れ、先頭に「①」「1.」「STEP 1」などの番号記号は付けないでください。
-                    6. "main_item" は15文字以内の短いキャッチコピーにしてください。
+                    【資料制作ルール定義の厳守事項】
+                    1. タイトル・見出しルール:
+                       - 表紙タイトル（suggested_doc_title）: 25〜35文字以内を目安とし、体言止めまたは「〜に向けた計画・分析」などに整える。口語や「〜について」は避ける。
+                       - 章タイトル（chapter_title）: 先頭に「01 」等の番号はコード側で付与するため含めない。15文字前後を目安とする。
+                       - 主要見出し（main_item）: 15文字以内。結論や要点を端的に書く。
+                    2. レイアウト選定ルール:
+                       - "line_chart": 推移・時系列（1月〜6月の月間推定消費額など）
+                       - "pie_chart": 割合・構成比（人気おやつ構成、購入場所の割合など）
+                       - "bar_chart": 項目別比較（部署別おやつ消費額など）
+                       - "radar_chart": 多項目のバランス評価（満足度アンケートの5項目スコアなど）
+                       - "step": 手順・スケジュール（最大4つまで。5つ以上ある場合は統合するか、表・本文で漏れなく記載する）
+                       - "checklist": 課題・確認事項
+                       - "table": 比較表・一覧表
+                       - "text": 解説・補足・まとめ・既存レイアウトに当てはまらない柔軟な構成案
+                    3. 中身・文体ルール:
+                       - 元メモにある数値・事実はそのまま残し、分析・考察は「〜可能性がある」「〜とみられる」のように区別する。
+                       - 入力された施策・数値・固有名詞・5つの展開アイデアは勝手に削らない。他案件の情報は一切混ぜない。
+                       - 社内共有・提案向けに丁寧で簡潔なビジネス日本語（です・ます調または体言止め）で記述する。
+                       - "step" の "step_descs" には先頭に「①」「1.」「STEP 1」などの番号記号を付けない。
 
                     【出力形式】
                     純粋なJSONのみを出力してください。
                     {{
+                      "suggested_doc_title": "洗練された表紙タイトル（25〜35文字目安）",
                       "chapters": [
                         {{
-                          "chapter_title": "章タイトル",
+                          "chapter_title": "章タイトル（15文字前後目安・番号なし）",
                           "layout_type": "text",
                           "main_item": "主要見出し（15文字以内）",
                           "body": "本文テキスト",
@@ -1717,6 +1791,10 @@ with col_btn1:
                     st.session_state["parsed_data"] = final_data
                     st.session_state["analyzed"] = True
 
+                    sug_title = final_data.get("suggested_doc_title")
+                    if sug_title and len(sug_title.strip()) >= 8:
+                        st.session_state["refined_title"] = sug_title.strip()
+
                     st.success("✅ AIの構成解析が完了しました！下部の編集フォームで内容を確認・微調整できます。")
                     st.rerun()
                 except Exception as e:
@@ -1730,7 +1808,10 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
     st.subheader("✏️ AI解析結果のプレビュー ＆ WEB編集フォーム")
     st.caption("各スライドの内容を自由に変更できます。カンマを含む数値はダブルクォーテーション（例: \"32,000\"）で囲むと安全です。")
 
-    doc_title = st.text_input("資料タイトル", value=doc_title, key="current_title_box")
+    if "refined_title" in st.session_state:
+        doc_title = st.text_input("資料タイトル", value=st.session_state["refined_title"], key="refined_title_box")
+    else:
+        doc_title = st.text_input("資料タイトル", value=doc_title, key="current_title_box")
 
     parsed_chapters = st.session_state["parsed_data"].get("chapters", [])
     edited_chapters = []
@@ -2096,7 +2177,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
 
                                 if is_pie:
                                     pie_palette = [
-                                        RGBColor(217, 48, 37),
+                                        RED_RGB,
                                         RGBColor(235, 122, 25),
                                         RGBColor(98, 178, 44),
                                         RGBColor(65, 126, 186),
@@ -2108,7 +2189,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                                     for p_i, pt in enumerate(series.points):
                                         pt.format.fill.solid()
                                         pt.format.fill.fore_color.rgb = pie_palette[p_i % len(pie_palette)]
-                                        pt.format.line.color.rgb = RGBColor(255, 255, 255)
+                                        pt.format.line.color.rgb = WHITE_RGB
                                         pt.format.line.width = Pt(1.5)
 
                                     plot = chart.plots[0]
@@ -2120,9 +2201,9 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                                     data_labels.position = XL_DATA_LABEL_POSITION.BEST_FIT
 
                                     if hasattr(data_labels, 'font'):
-                                        data_labels.font.color.rgb = RGBColor(255, 255, 255)
+                                        data_labels.font.color.rgb = WHITE_RGB
                                         data_labels.font.bold = True
-                                        data_labels.font.name = "メイリオ"
+                                        data_labels.font.name = FONT_NAME
                                         data_labels.font.size = Pt(11)
 
                                     chart.has_legend = True
@@ -2137,13 +2218,13 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
 
                                     for s in chart.series:
                                         s.format.fill.solid()
-                                        s.format.fill.fore_color.rgb = RGBColor(217, 48, 37)
-                                        s.format.line.color.rgb = RGBColor(217, 48, 37)
+                                        s.format.fill.fore_color.rgb = RED_RGB
+                                        s.format.line.color.rgb = RED_RGB
                                         try:
                                             for point in s.points:
                                                 point.format.fill.solid()
-                                                point.format.fill.fore_color.rgb = RGBColor(217, 48, 37)
-                                                point.format.line.color.rgb = RGBColor(217, 48, 37)
+                                                point.format.fill.fore_color.rgb = RED_RGB
+                                                point.format.line.color.rgb = RED_RGB
                                         except Exception:
                                             pass
 
@@ -2157,26 +2238,26 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                                 elif is_radar:
                                     chart.has_legend = False
                                     for s in chart.series:
-                                        s.format.line.color.rgb = RGBColor(217, 48, 37)
+                                        s.format.line.color.rgb = RED_RGB
                                         s.format.line.width = Pt(2.5)
                                         try:
                                             if hasattr(s, 'marker'):
                                                 s.marker.format.fill.solid()
-                                                s.marker.format.fill.fore_color.rgb = RGBColor(217, 48, 37)
-                                                s.marker.format.line.color.rgb = RGBColor(217, 48, 37)
+                                                s.marker.format.fill.fore_color.rgb = RED_RGB
+                                                s.marker.format.line.color.rgb = RED_RGB
                                         except Exception:
                                             pass
 
                                 else:
                                     chart.has_legend = False
                                     for s in chart.series:
-                                        s.format.line.color.rgb = RGBColor(217, 48, 37)
+                                        s.format.line.color.rgb = RED_RGB
                                         s.format.line.width = Pt(2.5)
                                         try:
                                             if hasattr(s, 'marker'):
                                                 s.marker.format.fill.solid()
-                                                s.marker.format.fill.fore_color.rgb = RGBColor(217, 48, 37)
-                                                s.marker.format.line.color.rgb = RGBColor(217, 48, 37)
+                                                s.marker.format.fill.fore_color.rgb = RED_RGB
+                                                s.marker.format.line.color.rgb = RED_RGB
                                         except Exception:
                                             pass
 
