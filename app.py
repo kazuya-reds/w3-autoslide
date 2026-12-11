@@ -918,7 +918,8 @@ def build_perfect_steps(slide, step_descs, body_text="", assigned_images=None, c
         insert_slide_picture_safe(slide, assigned_images, captions, max_w_pt=340, max_h_pt=270, left_pt=420, top_pt=145)
 
 
-def format_checklist_slide(slide, assigned_images=None, captions=None):
+# ★チェックリスト枠の中身を確実に検出・補完描画★
+def format_checklist_slide(slide, assigned_images=None, captions=None, checklist_items=None):
     wipe_right_side_shapes(slide)
     remove_unwanted_sub_lines(slide, keep_sub=False)
     has_image = bool(assigned_images and len(assigned_images) > 0)
@@ -942,7 +943,7 @@ def format_checklist_slide(slide, assigned_images=None, captions=None):
             intro_shape = shp
         elif shp.shape_type == 1 and shp.width > Pt(300) and shp.height > Pt(100):
             box_shape = shp
-        elif "CHECKLIST_ITEMS" in sname or (shp.has_text_frame and "□" in shp.text_frame.text):
+        elif "CHECKLIST_ITEMS" in sname or (shp.has_text_frame and ("□" in shp.text_frame.text or "チェック項目" in shp.text_frame.text)):
             items_shape = shp
         elif "CHECKLIST_OUTRO" in sname:
             outro_shape = shp
@@ -954,7 +955,8 @@ def format_checklist_slide(slide, assigned_images=None, captions=None):
     for shp in shapes_to_del:
         try:
             sp = shp._element
-            sp.getparent().remove(sp)
+            if sp.getparent() is not None:
+                sp.getparent().remove(sp)
         except Exception:
             pass
 
@@ -983,11 +985,32 @@ def format_checklist_slide(slide, assigned_images=None, captions=None):
         box_shape.width = content_w
         box_shape.height = Pt(200.0)
 
+    items_list = [sanitize_text_empty_lines(x) for x in (checklist_items or []) if sanitize_text_empty_lines(x)]
+    if items_shape is None and box_shape is not None and items_list:
+        items_shape = slide.shapes.add_textbox(
+            Pt(140.0), Pt(195.0), Pt(280.0) if has_image else Pt(610.0), Pt(180.0)
+        )
+        items_shape.name = "CHECKLIST_ITEMS_AUTO"
+        tf = items_shape.text_frame
+        tf.word_wrap = True
+        for i_idx, it_txt in enumerate(items_list[:6]):
+            p = tf.paragraphs[0] if i_idx == 0 else tf.add_paragraph()
+            clean_it = it_txt.lstrip("□").strip()
+            p.text = f"□ {clean_it}"
+
     if items_shape and items_shape.has_text_frame and box_shape:
         items_shape.left = Pt(125.0) if has_image else Pt(140.0)
         items_shape.width = Pt(280.0) if has_image else Pt(610.0)
         tf = items_shape.text_frame
+        tf.word_wrap = True
         valid_paras = [p for p in tf.paragraphs if p.text.strip()]
+        if not valid_paras and items_list:
+            for i_idx, it_txt in enumerate(items_list[:6]):
+                p = tf.paragraphs[0] if i_idx == 0 else tf.add_paragraph()
+                clean_it = it_txt.lstrip("□").strip()
+                p.text = f"□ {clean_it}"
+            valid_paras = [p for p in tf.paragraphs if p.text.strip()]
+
         num_items = max(1, len(valid_paras))
         item_pt = 10.5 if has_image else 12.0
 
@@ -2323,7 +2346,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     if layout_type == "step":
                         build_perfect_steps(ch_slide, step_descs, body_text_val, assigned_imgs, captions)
                     elif layout_type == "checklist":
-                        format_checklist_slide(ch_slide, assigned_imgs, captions)
+                        format_checklist_slide(ch_slide, assigned_imgs, captions, checklist_items=c_items)
                     elif layout_type == "table":
                         format_table_and_note(ch_slide, total_width_pt=671.1, assigned_images=assigned_imgs, captions=captions, table_data=tbl_data)
                     elif should_draw_chart:
