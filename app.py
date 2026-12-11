@@ -1209,6 +1209,7 @@ def format_table_and_note(slide, total_width_pt=671.1, assigned_images=None, cap
         insert_slide_picture_safe(slide, assigned_images, captions, max_w_pt=320, max_h_pt=260, left_pt=450, top_pt=145)
 
 
+# ★主要見出しはボールド（bold=True）に統一★
 def format_chart_slide_left_column(slide):
     main_line = None
     main_title = None
@@ -1304,6 +1305,7 @@ def format_chart_slide_left_column(slide):
                     pass
 
 
+# ★主要見出しはボールド（bold=True）に統一★
 def format_text_or_image_slide_layout(slide, assigned_images, captions=None):
     main_title = None
     main_line = None
@@ -1535,6 +1537,8 @@ def process_paragraph_runs(p, replace_map, chapter_num=None, chapter_title=None,
         format_chapter_title_paragraph(p, chapter_num if chapter_num else "01", chapter_title)
         return
 
+    is_main_heading = ("[[主要項目]]" in p.text)
+
     for r in p.runs:
         for tag, val in replace_map.items():
             if tag in r.text:
@@ -1561,7 +1565,9 @@ def process_paragraph_runs(p, replace_map, chapter_num=None, chapter_title=None,
     if p.text:
         p.text = sanitize_text_empty_lines(p.text)
 
-    if not is_cover and p.text and len(p.text.strip()) > 0:
+    if is_main_heading and p.text:
+        force_meiryo_on_paragraph(p, bold=True, color_rgb=NAVY_RGB)
+    elif not is_cover and p.text and len(p.text.strip()) > 0:
         if not any(tag in p.text for tag in ["[[章タイトル]]", "STEP", "P1", "P2", "□"]):
             force_meiryo_on_paragraph(p)
 
@@ -1673,7 +1679,7 @@ with st.sidebar:
         st.markdown(f"""
         - **フォント**: {FONT_NAME}（章タイトル {RULES_CONFIG['typography']['chapter_title_pt']}pt / 大見出し {RULES_CONFIG['typography']['heading_min_pt']}〜{RULES_CONFIG['typography']['heading_max_pt']}pt / 本文 {RULES_CONFIG['typography']['body_min_pt']}〜{RULES_CONFIG['typography']['body_max_pt']}pt / 表 {RULES_CONFIG['typography']['table_min_pt']}〜{RULES_CONFIG['typography']['table_max_pt']}pt / 注釈 {RULES_CONFIG['typography']['note_pt']}pt）
         - **色**: 赤 `#{RED_HEX}` / 濃紺 `#{NAVY_HEX}` / サブ `#{SLATE_HEX}` / 表内罫線 `#{RULES_CONFIG['colors']['border_inner']}`（外枠・ヘッダー下線なし）
-        - **タイトル・上限**: 表紙 {RULES_CONFIG['limits']['cover_title_min']}〜{RULES_CONFIG['limits']['cover_title_max']}文字目安 / 章見出し {RULES_CONFIG['limits']['chapter_title_target']}文字前後 / 主要見出し {RULES_CONFIG['limits']['main_item_max']}文字以内 / ステップ最大 {RULES_CONFIG['limits']['max_steps']}枠
+        - **タイトル・上限**: 表紙 {RULES_CONFIG['limits']['cover_title_min']}〜{RULES_CONFIG['limits']['cover_title_max']}文字目安 / 章見出し {RULES_CONFIG['limits']['chapter_title_target']}文字前後 / 主要見出し {RULES_CONFIG['limits']['main_item_max']}文字以内（ボールド） / ステップ最大 {RULES_CONFIG['limits']['max_steps']}枠
         """)
 
     if st.button("🔄 データを初期化して最初から行う"):
@@ -1912,7 +1918,7 @@ with col_btn1:
                     1. タイトル・見出しルール:
                        - 表紙タイトル（suggested_doc_title）: 25〜35文字以内を目安とし、体言止めまたは「〜に向けた計画・分析」などに整える。口語や「〜について」は避ける。
                        - 章タイトル（chapter_title）: 先頭に「01 」等の番号はコード側で付与するため含めない。15文字前後を目安とする。
-                       - 主要見出し（main_item）: 15文字以内。結論や要点を端的に書く。
+                       - 主要見出し（main_item）: 15文字以内。結論や要点を端的に書く（ボールドで強調表示される）。
                        - 文末や見出し・本文の末尾に不要なコロン「：」や「:」を絶対に付けない。
                     2. 事実と推測・入力厳守ルール:
                        - 元メモにある数値・事実はそのまま残し、分析・考察は「〜可能性がある」「〜とみられる」のように区別する。
@@ -1938,7 +1944,7 @@ with col_btn1:
                         {{
                           "chapter_title": "章タイトル（15文字前後目安・番号なし）",
                           "layout_type": "text",
-                          "main_item": "主要見出し（15文字以内）",
+                          "main_item": "主要見出し（15文字以内・ボールド）",
                           "body": "本文テキスト",
                           "sub_title": "補助項目タイトル",
                           "sub_body": "補助項目本文",
@@ -2019,7 +2025,7 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
 
             with ec_cols1:
                 e_title = st.text_input(f"スライド{idx+1} タイトル", value=ch.get("chapter_title", ""), key=f"title_{idx}")
-                e_main = st.text_input(f"スライド{idx+1} 主要見出し（赤帯・15文字以内）", value=ch.get("main_item", ""), key=f"main_{idx}")
+                e_main = st.text_input(f"スライド{idx+1} 主要見出し（赤帯・15文字以内・ボールド）", value=ch.get("main_item", ""), key=f"main_{idx}")
                 def_body = sanitize_text_empty_lines(ch.get("body", "")) or extract_fallback_body_from_memo(e_title, raw_memo)
                 e_body = st.text_area(f"スライド{idx+1} 本文", value=def_body, height=100, key=f"body_{idx}")
 
@@ -2327,6 +2333,15 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                         format_chart_slide_left_column(ch_slide)
                     else:
                         format_text_or_image_slide_layout(ch_slide, assigned_imgs, captions)
+
+                    # 主要見出し文字列が含まれる段落をボールド（bold=True）で再確定
+                    if main_item_text:
+                        for shp in ch_slide.shapes:
+                            if shp.has_text_frame:
+                                for p in shp.text_frame.paragraphs:
+                                    if main_item_text in p.text:
+                                        cur_sz = p.font.size.pt if p.font.size else 15.0
+                                        force_meiryo_on_paragraph(p, font_size_pt=cur_sz, bold=True, color_rgb=NAVY_RGB)
 
                     if len(assigned_imgs) > 0 and not should_draw_chart:
                         for af in assigned_imgs:
