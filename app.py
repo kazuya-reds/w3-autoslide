@@ -248,8 +248,24 @@ def sanitize_main_item(main_item, clean_ch_title):
     return main_item
 
 
-def _set_run_explicit_style(run, color_rgb=None, font_size_pt=None, bold=None):
+def _apply_font_tags_to_pr(pr_elem, font_name, font_size_pt=None, bold=None, color_rgb=None):
     ns_a = nsdecls("a")
+    for child in list(pr_elem):
+        tag_local = child.tag.split('}')[-1]
+        if tag_local in ('ea', 'latin', 'cs') or (color_rgb is not None and tag_local == 'solidFill'):
+            pr_elem.remove(child)
+    if color_rgb is not None:
+        pr_elem.insert(0, parse_xml(f'<a:solidFill {ns_a}><a:srgbClr val="{str(color_rgb)}"/></a:solidFill>'))
+    pr_elem.append(parse_xml(f'<a:ea {ns_a} typeface="{font_name}"/>'))
+    pr_elem.append(parse_xml(f'<a:latin {ns_a} typeface="{font_name}"/>'))
+    pr_elem.append(parse_xml(f'<a:cs {ns_a} typeface="{font_name}"/>'))
+    if font_size_pt is not None:
+        pr_elem.attrib['sz'] = str(int(float(font_size_pt) * 100))
+    if bold is not None:
+        pr_elem.attrib['b'] = '1' if bold else '0'
+
+
+def _set_run_explicit_style(run, color_rgb=None, font_size_pt=None, bold=None):
     run.font.name = FONT_NAME
     if font_size_pt is not None:
         run.font.size = Pt(float(font_size_pt))
@@ -259,41 +275,24 @@ def _set_run_explicit_style(run, color_rgb=None, font_size_pt=None, bold=None):
         run.font.color.rgb = color_rgb
 
     rPr = run._r.get_or_add_rPr()
-    for child in list(rPr):
-        tag_local = child.tag.split('}')[-1]
-        if tag_local in ('ea', 'latin', 'cs') or (color_rgb is not None and tag_local == 'solidFill'):
-            rPr.remove(child)
-
-    if color_rgb is not None:
-        hex_val = str(color_rgb)
-        rPr.insert(0, parse_xml(f'<a:solidFill {ns_a}><a:srgbClr val="{hex_val}"/></a:solidFill>'))
-    rPr.append(parse_xml(f'<a:ea {ns_a} typeface="{FONT_NAME}"/>'))
-    rPr.append(parse_xml(f'<a:latin {ns_a} typeface="{FONT_NAME}"/>'))
-    rPr.append(parse_xml(f'<a:cs {ns_a} typeface="{FONT_NAME}"/>'))
-    if font_size_pt is not None:
-        rPr.attrib['sz'] = str(int(float(font_size_pt) * 100))
-    if bold is not None:
-        rPr.attrib['b'] = '1' if bold else '0'
+    _apply_font_tags_to_pr(rPr, FONT_NAME, font_size_pt=font_size_pt, bold=bold, color_rgb=color_rgb)
 
 
 def force_meiryo_on_paragraph(p, font_size_pt=None, bold=None, color_rgb=None):
     ns_a = nsdecls("a")
     pPr = p._p.get_or_add_pPr()
     defRPr = pPr.get_or_add_defRPr()
-    for child in list(defRPr):
-        tag_local = child.tag.split('}')[-1]
-        if tag_local in ('ea', 'latin', 'cs') or (color_rgb is not None and tag_local == 'solidFill'):
-            defRPr.remove(child)
-    if color_rgb is not None:
-        defRPr.insert(0, parse_xml(f'<a:solidFill {ns_a}><a:srgbClr val="{str(color_rgb)}"/></a:solidFill>'))
-    defRPr.append(parse_xml(f'<a:ea {ns_a} typeface="{FONT_NAME}"/>'))
-    defRPr.append(parse_xml(f'<a:latin {ns_a} typeface="{FONT_NAME}"/>'))
-    defRPr.append(parse_xml(f'<a:cs {ns_a} typeface="{FONT_NAME}"/>'))
+    _apply_font_tags_to_pr(defRPr, FONT_NAME, font_size_pt=font_size_pt, bold=bold, color_rgb=color_rgb)
+
+    endParaRPr = p._p.find('{http://schemas.openxmlformats.org/drawingml/2006/main}endParaRPr')
+    if endParaRPr is None:
+        endParaRPr = parse_xml(f'<a:endParaRPr {ns_a}/>')
+        p._p.append(endParaRPr)
+    _apply_font_tags_to_pr(endParaRPr, FONT_NAME, font_size_pt=font_size_pt, bold=bold, color_rgb=color_rgb)
+
     if font_size_pt is not None:
-        defRPr.attrib['sz'] = str(int(float(font_size_pt) * 100))
         p.font.size = Pt(float(font_size_pt))
     if bold is not None:
-        defRPr.attrib['b'] = '1' if bold else '0'
         p.font.bold = bool(bold)
     if color_rgb is not None:
         p.font.color.rgb = color_rgb
@@ -348,10 +347,10 @@ def style_chapter_number_red_in_paragraph(p, ch_num=None, ch_title=None, font_si
     p.text = ""
     r0 = p.add_run()
     r0.text = f"{num_str} "
-    _set_run_explicit_style(r0, color_rgb=RED_RGB, font_size_pt=font_size_pt, bold=True)
-
     r1 = p.add_run()
     r1.text = title_str
+    force_meiryo_on_paragraph(p, font_size_pt=font_size_pt, bold=True)
+    _set_run_explicit_style(r0, color_rgb=RED_RGB, font_size_pt=font_size_pt, bold=True)
     _set_run_explicit_style(r1, color_rgb=NAVY_RGB, font_size_pt=font_size_pt, bold=True)
 
 
@@ -1209,7 +1208,6 @@ def format_table_and_note(slide, total_width_pt=671.1, assigned_images=None, cap
         insert_slide_picture_safe(slide, assigned_images, captions, max_w_pt=320, max_h_pt=260, left_pt=450, top_pt=145)
 
 
-# ★主要見出しはボールド（bold=True）に統一★
 def format_chart_slide_left_column(slide):
     main_line = None
     main_title = None
@@ -1305,7 +1303,6 @@ def format_chart_slide_left_column(slide):
                     pass
 
 
-# ★主要見出しはボールド（bold=True）に統一★
 def format_text_or_image_slide_layout(slide, assigned_images, captions=None):
     main_title = None
     main_line = None
@@ -2334,7 +2331,6 @@ if st.session_state.get("analyzed", False) and "parsed_data" in st.session_state
                     else:
                         format_text_or_image_slide_layout(ch_slide, assigned_imgs, captions)
 
-                    # 主要見出し文字列が含まれる段落をボールド（bold=True）で再確定
                     if main_item_text:
                         for shp in ch_slide.shapes:
                             if shp.has_text_frame:
