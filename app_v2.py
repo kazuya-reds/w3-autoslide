@@ -42,7 +42,7 @@ DEFAULT_MEMO = """・背景・課題：見積作成や定型業務が手作業�
 SYSTEM_INSTRUCTION = """
 あなたは優秀なビジネスコンサルタントであり、提案書スライドの構成・本文作成のプロです。
 与えられた「顧客名」「資料タイトル」「バージョン」「更新日」「提案メモ」をもとに、
-読み手が納得しやすい提案書スライドの構成JSONを作成してください。
+説得力があり読みやすい提案書スライドの構成JSONを作成してください。
 
 【厳守ルール】
 1. 出力は必ず有効なJSONオブジェクトのみとし、説明文やマークダウンのコードブロック記号（```）は含めないでください。
@@ -55,13 +55,13 @@ SYSTEM_INSTRUCTION = """
    - "steps"：順番・スケジュール・導入ステップを段階的に示す構成
    - "focus"：核心メッセージと要点をすっきり見せる構成
 6. 各スライドは以下のフィールドを持つオブジェクトにしてください：
-   - "chapter": string（番号なしの章タイトル）
+   - "chapter": string（番号なしの章タイトル、12文字以内目安）
    - "layout_type": "split" | "cards" | "steps" | "focus"
-   - "main_heading": string（スライドの核心となる見出し）
-   - "body": string（簡潔な説明・要点。改行\n可）
-   - "points": list[string]（2〜4個の短い箇条書き・カード項目・ステップ項目）
-   - "sub_heading": string（補足エリアの見出し）
-   - "sub_body": string（補足エリアの簡潔な内容。改行\n可）
+   - "main_heading": string（スライドの核心となる見出し、32文字以内目安）
+   - "body": string（簡潔な説明・要点、120文字以内目安、改行\n可）
+   - "points": list[string]（2〜4個の短い箇条書き・カード項目・ステップ項目、各35文字以内目安）
+   - "sub_heading": string（補足エリアの見出し、16文字以内目安）
+   - "sub_body": string（補足エリアの簡潔な内容、90文字以内目安、改行\n可）
 
 JSONスキーマ：
 {
@@ -223,7 +223,7 @@ def replace_placeholder_in_shape(
     for p in tf.paragraphs:
         full_text = "".join(r.text for r in p.runs) if p.runs else (p.text or "")
         matched_key = None
-        for ph in mapping:
+        for ph, val in mapping.items():
             if ph in full_text:
                 matched_key = ph
                 break
@@ -293,7 +293,7 @@ def replace_placeholder_in_shape(
 
 
 # ==========================================
-# スライド複製・レイアウト描画ロジック
+# スライド複製・不要要素除去・レイアウト描画
 # ==========================================
 def clone_slide_preserving_layout(prs: Presentation, source_slide):
     """元のスライドレイアウトと図形・背景を保持して複製し、末尾に追加する"""
@@ -339,8 +339,11 @@ def populate_cover_slide(slide, title: str, client: str, version: str, update_da
             )
 
 
-def clear_content_placeholders(slide):
-    """コンテンツひな形のプレースホルダー文字をクリアし、重複番号（左側の01など）を除去する"""
+def sanitize_content_slide(slide, slide_w: float, slide_h: float):
+    """
+    テンプレートの背景・外枠・フッターなどは残しつつ、
+    コンテンツ領域内の「見出し横の縦線」や「テンプレート由来の不要テキスト」を除去する
+    """
     placeholders = {
         "[[章タイトル]]",
         "[[主要項目]]",
@@ -349,62 +352,125 @@ def clear_content_placeholders(slide):
         "[[補助項目の本文]]",
         "[[ページ番号]]",
     }
+    template_hints = {
+        "章タイトル",
+        "主要項目",
+        "本文",
+        "補助項目",
+        "補助項目の本文",
+        "ページ番号",
+        "00",
+        "01",
+    }
+
+    footer_top_threshold = slide_h * 0.85
+
     for shape in list(slide.shapes):
-        if not shape.has_text_frame:
-            continue
-        txt = (shape.text_frame.text or "").strip()
-        if any(ph in txt for ph in placeholders):
-            shape.text_frame.clear()
-        # 左上付近にある重複番号テキスト（例: "01" や "00"）を削除
-        elif re.fullmatch(r"\d{1,2}", txt) and shape.top < Inches(1.5) and shape.left < Inches(4.0):
+        top = shape.top or 0
+        left = shape.left or 0
+        w = shape.width or 0
+        h = shape.height or 0
+
+        # フッター帯より上にあるコンテンツ領域内の「見出し横の縦線」を除去
+        # （幅が細く、高さが一定以上ある線・縦長バー）
+        is_vertical_bar = (
+            top < footer_top_threshold
+            and w <= Inches(0.18)
+            and h >= Inches(0.22)
+        )
+        if is_vertical_bar:
             sp = shape._element
             sp.getparent().remove(sp)
+            continue
+
+        # テキスト図形の整理
+        if shape.has_text_frame:
+            raw_txt = (shape.text_frame.text or "").strip()
+            normalized_txt = raw_txt.replace("\r\n", "\n").strip()
+
+            # フッター領域の文字はそのまま残す
+            if top >= footer_top_threshold:
+                continue
+
+            # プレースホルダーを含む枠は内容をクリア
+            if any(ph in normalized_txt for ph in placeholders):
+                shape.text_frame.clear()
+                continue
+
+            # テンプレートの雛形ラベル・番号などが残っている場合は削除
+            if normalized_txt in template_hints or re.fullmatch(r"\d{1,2}", normalized_txt):
+                sp = shape._element
+                sp.getparent().remove(sp)
+                continue
 
 
-def add_header_number_and_title(slide, page_num: int, chapter_title: str):
-    """番号（36pt・赤）とタイトル（28pt・文字色）を1つずつ配置する"""
+def add_header_number_and_title(slide, page_num: int, chapter_title: str, slide_w: float):
+    """番号（36pt・赤）とタイトル（28pt・文字色）を1つずつ配置し、横はみ出しを防ぐ"""
     num_str = f"{page_num:02d}"
     clean_title = clean_chapter_title(chapter_title)
 
+    margin_x = Inches(0.65)
+    num_w = Inches(0.95)
+    gap_x = Inches(0.12)
+    title_left = margin_x + num_w + gap_x
+    title_w = max(Inches(3.0), slide_w - title_left - Inches(1.4))
+
     # 番号（36pt / #de0716）
-    num_box = slide.shapes.add_textbox(Inches(0.85), Inches(0.62), Inches(1.1), Inches(0.75))
-    write_rich_text_to_frame(num_box.text_frame, num_str, size_pt=36, color=COLOR_PRIMARY, bold=True, line_spacing=1.0)
+    num_box = slide.shapes.add_textbox(margin_x, Inches(0.45), num_w, Inches(0.75))
+    write_rich_text_to_frame(
+        num_box.text_frame, num_str, size_pt=36, color=COLOR_PRIMARY, bold=True, line_spacing=1.0
+    )
 
     # タイトル（28pt / #333333）
-    title_box = slide.shapes.add_textbox(Inches(1.85), Inches(0.72), Inches(8.6), Inches(0.65))
-    write_rich_text_to_frame(title_box.text_frame, clean_title, size_pt=28, color=COLOR_TEXT, bold=True, line_spacing=1.05)
+    title_box = slide.shapes.add_textbox(title_left, Inches(0.56), title_w, Inches(0.62))
+    title_size = 28 if len(clean_title) <= 18 else 24
+    write_rich_text_to_frame(
+        title_box.text_frame, clean_title, size_pt=title_size, color=COLOR_TEXT, bold=True, line_spacing=1.05
+    )
 
 
-def render_flexible_body(slide, slide_data: dict):
-    """layout_type に応じて本文エリアを柔軟にレイアウトする"""
+def render_flexible_body(slide, slide_data: dict, slide_w: float, slide_h: float):
+    """横はみ出しを抑えつつ layout_type に応じて本文エリアを柔軟にレイアウトする"""
     layout_type = slide_data.get("layout_type", "split")
     main_heading = slide_data.get("main_heading", "")
     body = slide_data.get("body", "")
-    points = [p for p in (slide_data.get("points") or []) if str(p).strip()]
+    points = [str(p).strip() for p in (slide_data.get("points") or []) if str(p).strip()]
     sub_heading = slide_data.get("sub_heading", "")
     sub_body = slide_data.get("sub_body", "")
 
+    margin_x = Inches(0.65)
+    usable_w = slide_w - margin_x * 2
+    content_bottom = slide_h * 0.83
+
     # 大見出し
-    h_box = slide.shapes.add_textbox(Inches(0.9), Inches(1.55), Inches(11.4), Inches(0.6))
-    write_rich_text_to_frame(h_box.text_frame, main_heading, size_pt=18, color=COLOR_TEXT, bold=True, line_spacing=1.15)
+    h_top = Inches(1.38)
+    h_h = Inches(0.55)
+    h_box = slide.shapes.add_textbox(margin_x, h_top, usable_w, h_h)
+    write_rich_text_to_frame(
+        h_box.text_frame, main_heading, size_pt=17, color=COLOR_TEXT, bold=True, line_spacing=1.15
+    )
+
+    area_top = h_top + h_h + Inches(0.15)
+    area_h = max(Inches(2.5), content_bottom - area_top)
 
     if layout_type == "cards":
-        # 上部にリード文、下部にカード群を横並び配置
+        body_h = Inches(0.78) if body else Inches(0)
         if body:
-            b_box = slide.shapes.add_textbox(Inches(0.9), Inches(2.15), Inches(11.4), Inches(0.85))
-            write_rich_text_to_frame(b_box.text_frame, body, size_pt=12.5, color=COLOR_TEXT, bold=False, line_spacing=1.2)
+            b_box = slide.shapes.add_textbox(margin_x, area_top, usable_w, body_h)
+            write_rich_text_to_frame(
+                b_box.text_frame, body, size_pt=12, color=COLOR_TEXT, bold=False, line_spacing=1.2
+            )
 
         items = points[:3] if points else [sub_body or ""]
         count = max(1, len(items))
-        total_w = 11.4
-        gap = 0.25
-        card_w = (total_w - gap * (count - 1)) / count
-        card_top = Inches(3.2)
-        card_h = Inches(2.85)
+        gap = Inches(0.22)
+        card_w = (usable_w - gap * (count - 1)) / count
+        card_top = area_top + body_h + (Inches(0.15) if body else Inches(0))
+        card_h = max(Inches(1.8), content_bottom - card_top)
 
         for idx, item_text in enumerate(items):
-            left = Inches(0.9 + idx * (card_w + gap))
-            card = slide.shapes.add_shape(1, left, card_top, Inches(card_w), card_h)  # 1 = MSO_SHAPE.RECTANGLE
+            left = margin_x + idx * (card_w + gap)
+            card = slide.shapes.add_shape(1, left, card_top, card_w, card_h)
             card.fill.solid()
             card.fill.fore_color.rgb = COLOR_BG_SOFT
             card.line.color.rgb = COLOR_PRIMARY if idx == 0 else COLOR_ACCENT
@@ -412,86 +478,131 @@ def render_flexible_body(slide, slide_data: dict):
 
             tf = card.text_frame
             tf.word_wrap = True
-            tf.margin_left = Inches(0.22)
-            tf.margin_right = Inches(0.22)
-            tf.margin_top = Inches(0.2)
-            tf.margin_bottom = Inches(0.2)
-            write_rich_text_to_frame(tf, f"0{idx + 1}\n{item_text}", size_pt=12, color=COLOR_TEXT, bold=False, line_spacing=1.25)
+            tf.margin_left = Inches(0.18)
+            tf.margin_right = Inches(0.18)
+            tf.margin_top = Inches(0.16)
+            tf.margin_bottom = Inches(0.16)
+            write_rich_text_to_frame(
+                tf, f"0{idx + 1}\n{item_text}", size_pt=11.5, color=COLOR_TEXT, bold=False, line_spacing=1.2
+            )
 
     elif layout_type == "steps":
-        # 左側に概要、右側にステップ（1→2→3…）を縦積み
-        left_box = slide.shapes.add_textbox(Inches(0.9), Inches(2.25), Inches(4.5), Inches(3.8))
+        left_w = usable_w * 0.38
+        right_left = margin_x + left_w + Inches(0.25)
+        right_w = max(Inches(3.0), usable_w - left_w - Inches(0.25))
+
+        left_box = slide.shapes.add_textbox(margin_x, area_top, left_w, area_h)
         combined_left = body
         if sub_heading or sub_body:
-            combined_left += f"\n\n【{sub_heading or '補足'}】\n{sub_body}"
-        write_rich_text_to_frame(left_box.text_frame, combined_left, size_pt=12.5, color=COLOR_TEXT, bold=False, line_spacing=1.25)
+            extra = f"{sub_heading}：{sub_body}" if (sub_heading and sub_body) else (sub_heading or sub_body)
+            combined_left = f"{combined_left}\n\n{extra}".strip()
+        write_rich_text_to_frame(
+            left_box.text_frame, combined_left, size_pt=12, color=COLOR_TEXT, bold=False, line_spacing=1.2
+        )
 
         step_items = points[:4] if points else [sub_body or body]
-        step_top = 2.25
-        step_h = 0.88
+        s_count = max(1, len(step_items))
+        s_gap = Inches(0.14)
+        step_h = (area_h - s_gap * (s_count - 1)) / s_count
+        badge_w = Inches(0.55)
+        badge_gap = Inches(0.12)
+        txt_w = max(Inches(2.0), right_w - badge_w - badge_gap)
+
         for s_idx, st_text in enumerate(step_items):
-            y = Inches(step_top + s_idx * (step_h + 0.14))
-            badge = slide.shapes.add_shape(1, Inches(5.7), y, Inches(0.65), Inches(step_h))
+            y = area_top + s_idx * (step_h + s_gap)
+            badge = slide.shapes.add_shape(1, right_left, y, badge_w, step_h)
             badge.fill.solid()
             badge.fill.fore_color.rgb = COLOR_PRIMARY if s_idx % 2 == 0 else COLOR_ACCENT
             badge.line.fill.background()
-            write_rich_text_to_frame(badge.text_frame, f"{s_idx + 1}", size_pt=14, color=RGBColor(0xFF, 0xFF, 0xFF), bold=True, line_spacing=1.0)
+            write_rich_text_to_frame(
+                badge.text_frame,
+                f"{s_idx + 1}",
+                size_pt=13,
+                color=RGBColor(0xFF, 0xFF, 0xFF),
+                bold=True,
+                line_spacing=1.0,
+            )
 
-            txt_box = slide.shapes.add_shape(1, Inches(6.45), y, Inches(5.85), Inches(step_h))
+            txt_box = slide.shapes.add_shape(1, right_left + badge_w + badge_gap, y, txt_w, step_h)
             txt_box.fill.solid()
             txt_box.fill.fore_color.rgb = COLOR_BG_SOFT
             txt_box.line.color.rgb = COLOR_LINE
             txt_box.line.width = Pt(1.0)
             tf = txt_box.text_frame
-            tf.margin_left = Inches(0.2)
-            tf.margin_right = Inches(0.2)
-            write_rich_text_to_frame(tf, st_text, size_pt=12, color=COLOR_TEXT, bold=False, line_spacing=1.2)
+            tf.word_wrap = True
+            tf.margin_left = Inches(0.16)
+            tf.margin_right = Inches(0.16)
+            tf.margin_top = Inches(0.1)
+            tf.margin_bottom = Inches(0.1)
+            write_rich_text_to_frame(
+                tf, st_text, size_pt=11.5, color=COLOR_TEXT, bold=False, line_spacing=1.15
+            )
 
     elif layout_type == "focus":
-        # 中央に要点リスト、下部にゴールド枠のまとめ帯
+        banner_h = Inches(0.95) if (sub_heading or sub_body) else Inches(0)
+        main_h = max(Inches(1.6), area_h - banner_h - (Inches(0.18) if banner_h else Inches(0)))
+
         bullet_lines = "\n".join(f"・{p}" for p in points) if points else ""
         main_content = f"{body}\n\n{bullet_lines}".strip()
-        f_box = slide.shapes.add_textbox(Inches(0.9), Inches(2.2), Inches(11.4), Inches(2.65))
-        write_rich_text_to_frame(f_box.text_frame, main_content, size_pt=13, color=COLOR_TEXT, bold=False, line_spacing=1.25)
+        f_box = slide.shapes.add_textbox(margin_x, area_top, usable_w, main_h)
+        write_rich_text_to_frame(
+            f_box.text_frame, main_content, size_pt=12.5, color=COLOR_TEXT, bold=False, line_spacing=1.2
+        )
 
-        if sub_heading or sub_body:
-            banner = slide.shapes.add_shape(1, Inches(0.9), Inches(5.05), Inches(11.4), Inches(1.05))
+        if banner_h > 0:
+            banner_top = area_top + main_h + Inches(0.18)
+            banner = slide.shapes.add_shape(1, margin_x, banner_top, usable_w, banner_h)
             banner.fill.solid()
             banner.fill.fore_color.rgb = COLOR_BG_SOFT
             banner.line.color.rgb = COLOR_ACCENT
             banner.line.width = Pt(1.5)
             tf = banner.text_frame
-            tf.margin_left = Inches(0.25)
-            tf.margin_right = Inches(0.25)
+            tf.word_wrap = True
+            tf.margin_left = Inches(0.2)
+            tf.margin_right = Inches(0.2)
             banner_txt = f"{sub_heading}：{sub_body}" if (sub_heading and sub_body) else (sub_heading or sub_body)
-            write_rich_text_to_frame(tf, banner_txt, size_pt=12, color=COLOR_TEXT, bold=True, line_spacing=1.2)
+            write_rich_text_to_frame(
+                tf, banner_txt, size_pt=11.5, color=COLOR_TEXT, bold=True, line_spacing=1.2
+            )
 
     else:
         # "split"：左に本文＋箇条書き、右に補足パネル
+        left_w = usable_w * 0.62
+        panel_gap = Inches(0.25)
+        panel_w = max(Inches(2.5), usable_w - left_w - panel_gap)
+        panel_left = margin_x + left_w + panel_gap
+
         bullet_lines = "\n".join(f"・{p}" for p in points) if points else ""
         left_txt = f"{body}\n\n{bullet_lines}".strip()
-        l_box = slide.shapes.add_textbox(Inches(0.9), Inches(2.25), Inches(7.1), Inches(3.85))
-        write_rich_text_to_frame(l_box.text_frame, left_txt, size_pt=12.5, color=COLOR_TEXT, bold=False, line_spacing=1.25)
+        l_box = slide.shapes.add_textbox(margin_x, area_top, left_w, area_h)
+        write_rich_text_to_frame(
+            l_box.text_frame, left_txt, size_pt=12, color=COLOR_TEXT, bold=False, line_spacing=1.2
+        )
 
-        panel = slide.shapes.add_shape(1, Inches(8.25), Inches(2.25), Inches(4.05), Inches(3.85))
+        panel = slide.shapes.add_shape(1, panel_left, area_top, panel_w, area_h)
         panel.fill.solid()
         panel.fill.fore_color.rgb = COLOR_BG_SOFT
         panel.line.color.rgb = COLOR_ACCENT
         panel.line.width = Pt(1.25)
         tf = panel.text_frame
         tf.word_wrap = True
-        tf.margin_left = Inches(0.22)
-        tf.margin_right = Inches(0.22)
-        tf.margin_top = Inches(0.2)
+        tf.margin_left = Inches(0.18)
+        tf.margin_right = Inches(0.18)
+        tf.margin_top = Inches(0.18)
+        tf.margin_bottom = Inches(0.18)
         panel_txt = f"{sub_heading}\n\n{sub_body}".strip()
-        write_rich_text_to_frame(tf, panel_txt, size_pt=12, color=COLOR_TEXT, bold=False, line_spacing=1.25)
+        write_rich_text_to_frame(
+            tf, panel_txt, size_pt=11.5, color=COLOR_TEXT, bold=False, line_spacing=1.2
+        )
 
 
-def populate_content_slide(slide, slide_data: dict, page_num: int):
+def populate_content_slide(slide, slide_data: dict, page_num: int, slide_w: float, slide_h: float):
     """2枚目以降のコンテンツスライドを描画する"""
-    clear_content_placeholders(slide)
-    add_header_number_and_title(slide, page_num=page_num, chapter_title=slide_data.get("chapter", ""))
-    render_flexible_body(slide, slide_data)
+    sanitize_content_slide(slide, slide_w=slide_w, slide_h=slide_h)
+    add_header_number_and_title(
+        slide, page_num=page_num, chapter_title=slide_data.get("chapter", ""), slide_w=slide_w
+    )
+    render_flexible_body(slide, slide_data, slide_w=slide_w, slide_h=slide_h)
 
 
 def build_presentation_bytes(
@@ -514,6 +625,9 @@ def build_presentation_bytes(
     if len(prs.slides) < 1:
         raise ValueError("テンプレートにスライドが含まれていません。")
 
+    slide_w = prs.slide_width or Inches(11.693)
+    slide_h = prs.slide_height or Inches(8.268)
+
     cover_slide = prs.slides[0]
     content_template_slide = prs.slides[1] if len(prs.slides) >= 2 else prs.slides[0]
 
@@ -521,7 +635,7 @@ def build_presentation_bytes(
 
     for idx, s_data in enumerate(slides_data, start=1):
         new_slide = clone_slide_preserving_layout(prs, content_template_slide)
-        populate_content_slide(new_slide, s_data, page_num=idx)
+        populate_content_slide(new_slide, s_data, page_num=idx, slide_w=slide_w, slide_h=slide_h)
 
     if len(prs.slides) >= 2 and len(slides_data) >= 1:
         xml_slides = prs.slides._sldIdLst
