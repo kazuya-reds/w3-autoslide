@@ -1,8 +1,11 @@
 import datetime
 import io
 import json
+import os
 import re
+import unicodedata
 from copy import deepcopy
+
 import streamlit as st
 from google import genai
 from google.genai import types
@@ -20,6 +23,7 @@ st.set_page_config(
 )
 
 TEMPLATE_PATH = "資料作成テンプレート_A4横_2.pptx"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 COLOR_PRIMARY = RGBColor(0xDE, 0x07, 0x16)  # #de0716
 COLOR_ACCENT = RGBColor(0x9F, 0x7D, 0x41)   # #9f7d41
@@ -67,8 +71,31 @@ JSONスキーマ：
 
 
 # ==========================================
-# フォント・カラー適用ヘルパー
+# ファイル探索・フォント・カラー適用ヘルパー
 # ==========================================
+def find_template_file(preferred_name: str) -> str | None:
+    """NFC/NFDの違いやサブフォルダを考慮してテンプレートPPTXを探す"""
+    if preferred_name and os.path.exists(preferred_name):
+        return preferred_name
+
+    base_name = os.path.basename(preferred_name or "")
+    targets = set()
+    for candidate in (preferred_name, base_name):
+        if candidate:
+            targets.add(unicodedata.normalize("NFC", candidate))
+            targets.add(unicodedata.normalize("NFD", candidate))
+
+    for root, _, files in os.walk("."):
+        for fname in files:
+            if not fname.lower().endswith(".pptx"):
+                continue
+            nfc_name = unicodedata.normalize("NFC", fname)
+            nfd_name = unicodedata.normalize("NFD", fname)
+            if nfc_name in targets or nfd_name in targets or "A4横_2" in nfc_name:
+                return os.path.join(root, fname)
+    return None
+
+
 def is_ascii_or_alnum_only(text: str) -> bool:
     if not text:
         return False
@@ -92,12 +119,21 @@ def split_by_script(text: str):
     """文字列を「英数字・記号の連続」と「それ以外（日本語など）」に分割する"""
     if not text:
         return []
-    # ASCII印字可能文字の塊と、それ以外の塊に分割
-    tokens = re.findall(r"[A-Za-z0-9\s\-\_\.\,\:\;\!\?\/\(\)\[\]\{\}\+\=\*\&\%\$\#\@\~\|\\]+|[^\x00-\x7F]+", text)
+    tokens = re.findall(
+        r"[A-Za-z0-9\s\-\_\.\,\:\;\!\?\/\(\)\[\]\{\}\+\=\*\&\%\$\#\@\~\|\\]+|[^\x00-\x7F]+",
+        text,
+    )
     return [t for t in tokens if t != ""]
 
 
-def write_rich_text_to_frame(text_frame, text: str, size_pt: float, color: RGBColor, bold: bool = False, line_spacing: float = 1.15):
+def write_rich_text_to_frame(
+    text_frame,
+    text: str,
+    size_pt: float,
+    color: RGBColor,
+    bold: bool = False,
+    line_spacing: float = 1.15,
+):
     """テキストフレームを書き換え、英数字はArial・日本語はMeiryoを適用する"""
     if text_frame is None:
         return
@@ -107,7 +143,6 @@ def write_rich_text_to_frame(text_frame, text: str, size_pt: float, color: RGBCo
     for idx, line in enumerate(lines):
         p = text_frame.paragraphs[0] if idx == 0 else text_frame.add_paragraph()
         p.line_spacing = line_spacing
-        # 既存ランをクリア
         for r in list(p.runs):
             p._p.remove(r._r)
 
@@ -121,7 +156,13 @@ def write_rich_text_to_frame(text_frame, text: str, size_pt: float, color: RGBCo
                 set_run_mixed_font(r, chunk, size_pt, color, bold)
 
 
-def replace_placeholder_in_shape(shape, mapping: dict, default_size_pt: float = None, default_color: RGBColor = COLOR_TEXT, default_bold: bool = False):
+def replace_placeholder_in_shape(
+    shape,
+    mapping: dict,
+    default_size_pt: float = None,
+    default_color: RGBColor = COLOR_TEXT,
+    default_bold: bool = False,
+):
     """図形内の [[プレースホルダー]] を置換しつつフォント・色を適用する"""
     if not shape.has_text_frame:
         return False
@@ -131,7 +172,7 @@ def replace_placeholder_in_shape(shape, mapping: dict, default_size_pt: float = 
     for p in tf.paragraphs:
         full_text = "".join(r.text for r in p.runs) if p.runs else (p.text or "")
         matched_key = None
-        for ph, val in mapping.items():
+        for ph in mapping:
             if ph in full_text:
                 matched_key = ph
                 break
@@ -153,7 +194,11 @@ def replace_placeholder_in_shape(shape, mapping: dict, default_size_pt: float = 
                 if first_run.font.bold is not None:
                     base_bold = first_run.font.bold
                 try:
-                    if first_run.font.color and first_run.font.color.type is not None and first_run.font.color.rgb:
+                    if (
+                        first_run.font.color
+                        and first_run.font.color.type is not None
+                        and first_run.font.color.rgb
+                    ):
                         base_color = first_run.font.color.rgb
                 except Exception:
                     pass
@@ -171,14 +216,17 @@ def replace_placeholder_in_shape(shape, mapping: dict, default_size_pt: float = 
                     bold=base_bold,
                 )
         else:
-            # プレースホルダーがなくても既存のランにMeiryo/Arialを適用
             for r in p.runs:
                 if r.text:
                     cur_size = r.font.size.pt if r.font.size else (default_size_pt or 12)
                     cur_bold = r.font.bold if r.font.bold is not None else default_bold
                     cur_color = default_color
                     try:
-                        if r.font.color and r.font.color.type is not None and r.font.color.rgb:
+                        if (
+                            r.font.color
+                            and r.font.color.type is not None
+                            and r.font.color.rgb
+                        ):
                             cur_color = r.font.color.rgb
                     except Exception:
                         pass
@@ -195,7 +243,6 @@ def clone_slide(prs: Presentation, source_slide):
     blank_layout = prs.slide_layouts[6] if len(prs.slide_layouts) > 6 else prs.slide_layouts[0]
     new_slide = prs.slides.add_slide(blank_layout)
 
-    # 元のスライド要素（spTree配下）をコピー
     for child in source_slide.shapes._spTree:
         tag = child.tag.split("}")[-1]
         if tag in ("nvGrpSpPr", "grpSpPr"):
@@ -218,11 +265,17 @@ def populate_cover_slide(slide, title: str, client: str, version: str, update_da
             continue
         txt = shape.text_frame.text or ""
         if "[[資料タイトル]]" in txt:
-            replace_placeholder_in_shape(shape, mapping, default_size_pt=28, default_color=COLOR_TEXT, default_bold=True)
+            replace_placeholder_in_shape(
+                shape, mapping, default_size_pt=28, default_color=COLOR_TEXT, default_bold=True
+            )
         elif "[[顧客名]]" in txt:
-            replace_placeholder_in_shape(shape, mapping, default_size_pt=16, default_color=COLOR_PRIMARY, default_bold=True)
+            replace_placeholder_in_shape(
+                shape, mapping, default_size_pt=16, default_color=COLOR_PRIMARY, default_bold=True
+            )
         else:
-            replace_placeholder_in_shape(shape, mapping, default_size_pt=11, default_color=COLOR_TEXT, default_bold=False)
+            replace_placeholder_in_shape(
+                shape, mapping, default_size_pt=11, default_color=COLOR_TEXT, default_bold=False
+            )
 
 
 def populate_content_slide(slide, slide_data: dict, page_num: int):
@@ -235,7 +288,6 @@ def populate_content_slide(slide, slide_data: dict, page_num: int):
     sub_heading = slide_data.get("sub_heading", "")
     sub_body = slide_data.get("sub_body", "")
 
-    # ページ番号の置換（[[ページ番号]] や 00 などのプレースホルダーがあれば対応）
     page_str = f"{page_num:02d}"
     for shape in slide.shapes:
         if not shape.has_text_frame:
@@ -252,7 +304,6 @@ def populate_content_slide(slide, slide_data: dict, page_num: int):
         elif raw.strip() in ("00", "##", "PAGE"):
             write_rich_text_to_frame(shape.text_frame, page_str, size_pt=11, color=COLOR_ACCENT, bold=True)
 
-    # テンプレートのプレースホルダー枠へマッピング
     placeholder_map = {
         "[[章タイトル]]": (chapter, 12, accent_color, True),
         "[[主要項目]]": (main_heading, 18, COLOR_TEXT, True),
@@ -271,7 +322,6 @@ def populate_content_slide(slide, slide_data: dict, page_num: int):
                 write_rich_text_to_frame(shape.text_frame, val, size_pt=sz, color=col, bold=bld)
                 matched_placeholders.add(ph)
 
-    # もしプレースホルダー名が見つからなかった項目がある場合のフォールバック配置（既存固定枠を壊さない範囲で追加）
     missing = [ph for ph in placeholder_map if ph not in matched_placeholders]
     if missing:
         fallback_positions = {
@@ -288,9 +338,22 @@ def populate_content_slide(slide, slide_data: dict, page_num: int):
             write_rich_text_to_frame(tb.text_frame, val, size_pt=sz, color=col, bold=bld)
 
 
-def build_presentation_bytes(template_path: str, title: str, client: str, version: str, update_date: str, slides_data: list) -> bytes:
+def build_presentation_bytes(
+    template_path: str,
+    title: str,
+    client: str,
+    version: str,
+    update_date: str,
+    slides_data: list,
+) -> bytes:
     """テンプレートをもとに表紙＋全コンテンツスライドを組み立て、PPTXバイナリを返す"""
-    prs = Presentation(template_path)
+    resolved_path = find_template_file(template_path)
+    if not resolved_path:
+        raise FileNotFoundError(
+            f"テンプレート '{template_path}' が見つかりませんでした。リポジトリに配置されているか確認してください。"
+        )
+
+    prs = Presentation(resolved_path)
 
     if len(prs.slides) < 1:
         raise ValueError("テンプレートにスライドが含まれていません。")
@@ -298,19 +361,14 @@ def build_presentation_bytes(template_path: str, title: str, client: str, versio
     cover_slide = prs.slides[0]
     template_content_slide = prs.slides[1] if len(prs.slides) >= 2 else prs.slides[0]
 
-    # 表紙を反映
     populate_cover_slide(cover_slide, title, client, version, update_date)
 
-    # 2枚目以降を複製して各スライドを生成
     for idx, s_data in enumerate(slides_data, start=1):
         new_slide = clone_slide(prs, template_content_slide)
         populate_content_slide(new_slide, s_data, page_num=idx)
 
-    # 元の雛形スライド（2枚目）がテンプレート由来で残る場合、末尾複製と重複しないよう必要に応じて整理
-    # ※テンプレートの2枚目が雛形専用の場合は削除して生成分のみ残す
     if len(prs.slides) >= 2 and len(slides_data) >= 1:
         xml_slides = prs.slides._sldIdLst
-        # index 1 が元の雛形スライド
         sld_id_to_remove = xml_slides[1]
         prs.part.drop_rel(sld_id_to_remove.rId)
         xml_slides.remove(sld_id_to_remove)
@@ -324,7 +382,14 @@ def build_presentation_bytes(template_path: str, title: str, client: str, versio
 # ==========================================
 # Gemini AI 構成生成
 # ==========================================
-def generate_slides_with_gemini(api_key: str, title: str, client: str, version: str, update_date: str, memo: str) -> list:
+def generate_slides_with_gemini(
+    api_key: str,
+    title: str,
+    client: str,
+    version: str,
+    update_date: str,
+    memo: str,
+) -> list:
     client_genai = genai.Client(api_key=api_key)
     prompt = f"""
 以下の情報をもとに、提案書スライドの構成JSONを作成してください。
@@ -338,7 +403,7 @@ def generate_slides_with_gemini(api_key: str, title: str, client: str, version: 
 {memo}
 """
     response = client_genai.models.generate_content(
-        model="gemini-3.5-flash-lite",
+        model=GEMINI_MODEL,
         contents=prompt,
         config=types.GenerateContentConfig(
             system_instruction=SYSTEM_INSTRUCTION,
@@ -348,7 +413,6 @@ def generate_slides_with_gemini(api_key: str, title: str, client: str, version: 
     )
 
     raw_text = (response.text or "").strip()
-    # 万が一 ```json ... ``` で囲まれていた場合を除去
     raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.MULTILINE).strip()
     data = json.loads(raw_text)
     slides = data.get("slides", [])
@@ -366,7 +430,12 @@ st.caption("ベースフォーマット（タイトル・ページ数位置固�
 with st.sidebar:
     st.header("🔑 API設定")
     default_key = st.secrets.get("GEMINI_API_KEY", "") if hasattr(st, "secrets") else ""
-    api_key = st.text_input("GEMINI_API_KEY", value=default_key, type="password", help="Streamlit Secrets またはここにAPIキーを入力してください")
+    api_key = st.text_input(
+        "GEMINI_API_KEY",
+        value=default_key,
+        type="password",
+        help="Streamlit Secrets またはここにAPIキーを入力してください",
+    )
 
     st.header("📄 表紙・基本情報")
     client_name = st.text_input("顧客名", value="株式会社サンプル御中")
@@ -402,14 +471,16 @@ if st.button("🔍 AIで構成案を作成する", type="primary"):
             except Exception as e:
                 st.error(f"構成生成中にエラーが発生しました: {e}")
 
-# 構成案の編集・プレビュー
 if "slides_data" in st.session_state and st.session_state["slides_data"]:
     st.divider()
     st.subheader("2. スライド構成の確認・微調整")
 
     slides_list = st.session_state["slides_data"]
     for i, s in enumerate(slides_list):
-        with st.expander(f"スライド {i+1:02d}：{s.get('chapter', '')} — {s.get('main_heading', '')}", expanded=(i < 2)):
+        with st.expander(
+            f"スライド {i+1:02d}：{s.get('chapter', '')} — {s.get('main_heading', '')}",
+            expanded=(i < 2),
+        ):
             c1, c2 = st.columns([2, 1])
             with c1:
                 s["chapter"] = st.text_input("章タイトル", value=s.get("chapter", ""), key=f"chap_{i}")
