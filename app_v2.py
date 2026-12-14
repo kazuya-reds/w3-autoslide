@@ -71,7 +71,7 @@ JSONスキーマ：
 
 
 # ==========================================
-# ファイル探索・フォント・カラー適用ヘルパー
+# ファイル探索・タイトル整形・フォント/カラー
 # ==========================================
 def find_template_file(preferred_name: str) -> str | None:
     """NFC/NFDの違いやサブフォルダを考慮してテンプレートPPTXを探す"""
@@ -94,6 +94,43 @@ def find_template_file(preferred_name: str) -> str | None:
             if nfc_name in targets or nfd_name in targets or "A4横_2" in nfc_name:
                 return os.path.join(root, fname)
     return None
+
+
+def wrap_cover_title(title: str, max_line_len: int = 16) -> str:
+    """表紙タイトルを読みやすい区切りで自動改行する（既存改行は尊重）"""
+    if not title:
+        return ""
+    if "\n" in title:
+        return title
+
+    text = title.strip()
+    if len(text) <= max_line_len:
+        return text
+
+    # 句読点・記号・助詞の後ろなど自然な区切り位置を探す
+    break_chars = ["・", "／", "/", "｜", "|", "：", ":", "、", " ", " "]
+    search_window = text[: max_line_len + 3]
+
+    best_idx = -1
+    for ch in break_chars:
+        pos = search_window.rfind(ch)
+        if pos >= 4:
+            best_idx = max(best_idx, pos + len(ch))
+
+    if best_idx != -1 and best_idx < len(text):
+        head = text[:best_idx].rstrip()
+        tail = text[best_idx:].lstrip()
+        if head and tail:
+            # 後半がさらに長すぎる場合はもう一段だけ改行
+            if len(tail) > max_line_len + 4:
+                tail = wrap_cover_title(tail, max_line_len=max_line_len)
+            return f"{head}\n{tail}"
+
+    # 区切り記号がない場合は max_line_len 付近で分割
+    split_at = min(len(text), max_line_len)
+    head = text[:split_at]
+    tail = text[split_at:]
+    return f"{head}\n{tail}" if tail else head
 
 
 def is_ascii_or_alnum_only(text: str) -> bool:
@@ -172,7 +209,7 @@ def replace_placeholder_in_shape(
     for p in tf.paragraphs:
         full_text = "".join(r.text for r in p.runs) if p.runs else (p.text or "")
         matched_key = None
-        for ph in mapping:
+        for ph, val in mapping.items():
             if ph in full_text:
                 matched_key = ph
                 break
@@ -203,18 +240,25 @@ def replace_placeholder_in_shape(
                 except Exception:
                     pass
 
-            for r in list(p.runs):
-                p._p.remove(r._r)
+            # 改行（\n）を含む場合は段落を分割して描画
+            split_lines = new_line.split("\n")
+            first_p = p
+            for r in list(first_p.runs):
+                first_p._p.remove(r._r)
 
-            for chunk in split_by_script(new_line):
-                r = p.add_run()
-                set_run_mixed_font(
-                    r,
-                    chunk,
-                    size_pt=base_size or 12,
-                    color=base_color,
-                    bold=base_bold,
-                )
+            for line_i, line_str in enumerate(split_lines):
+                target_p = first_p if line_i == 0 else tf.add_paragraph()
+                target_p.alignment = first_p.alignment
+                target_p.line_spacing = 1.2
+                for chunk in split_by_script(line_str):
+                    r = target_p.add_run()
+                    set_run_mixed_font(
+                        r,
+                        chunk,
+                        size_pt=base_size or 12,
+                        color=base_color,
+                        bold=base_bold,
+                    )
         else:
             for r in p.runs:
                 if r.text:
@@ -238,10 +282,14 @@ def replace_placeholder_in_shape(
 # ==========================================
 # スライド複製・PPTX生成ロジック
 # ==========================================
-def clone_slide(prs: Presentation, source_slide):
-    """既存スライドを複製して末尾に追加する（テンプレートの背景・固定要素を保持）"""
-    blank_layout = prs.slide_layouts[6] if len(prs.slide_layouts) > 6 else prs.slide_layouts[0]
-    new_slide = prs.slides.add_slide(blank_layout)
+def clone_slide_preserving_layout(prs: Presentation, source_slide):
+    """元のスライドレイアウトと図形・背景を保持して複製し、末尾に追加する"""
+    new_slide = prs.slides.add_slide(source_slide.slide_layout)
+
+    # レイアウト由来のプレースホルダー図形を一旦整理し、source_slideの図形ツリーを複製
+    for shape in list(new_slide.shapes):
+        sp = shape._element
+        sp.getparent().remove(sp)
 
     for child in source_slide.shapes._spTree:
         tag = child.tag.split("}")[-1]
@@ -253,9 +301,10 @@ def clone_slide(prs: Presentation, source_slide):
 
 
 def populate_cover_slide(slide, title: str, client: str, version: str, update_date: str):
-    """1枚目（表紙）のプレースホルダーに値を流し込む"""
+    """1枚目（表紙）のみに表紙フォーマットの値を流し込む"""
+    formatted_title = wrap_cover_title(title, max_line_len=16)
     mapping = {
-        "[[資料タイトル]]": title,
+        "[[資料タイトル]]": formatted_title,
         "[[顧客名]]": client,
         "[[バージョン]]": version,
         "[[更新日]]": update_date,
@@ -266,7 +315,7 @@ def populate_cover_slide(slide, title: str, client: str, version: str, update_da
         txt = shape.text_frame.text or ""
         if "[[資料タイトル]]" in txt:
             replace_placeholder_in_shape(
-                shape, mapping, default_size_pt=28, default_color=COLOR_TEXT, default_bold=True
+                shape, mapping, default_size_pt=26, default_color=COLOR_TEXT, default_bold=True
             )
         elif "[[顧客名]]" in txt:
             replace_placeholder_in_shape(
@@ -279,7 +328,7 @@ def populate_cover_slide(slide, title: str, client: str, version: str, update_da
 
 
 def populate_content_slide(slide, slide_data: dict, page_num: int):
-    """2枚目ベース（コンテンツ枠）にAI生成内容を流し込む（タイトル・ページ数位置は維持）"""
+    """2枚目以降（コンテンツ枠）にAI生成内容を流し込む（タイトル・ページ数位置は維持）"""
     accent_color = COLOR_ACCENT if slide_data.get("accent_mode") == "accent" else COLOR_PRIMARY
 
     chapter = slide_data.get("chapter", "")
@@ -346,7 +395,7 @@ def build_presentation_bytes(
     update_date: str,
     slides_data: list,
 ) -> bytes:
-    """テンプレートをもとに表紙＋全コンテンツスライドを組み立て、PPTXバイナリを返す"""
+    """1枚目のみ表紙フォーマットを使い、2枚目以降はコンテンツフォーマットを複製して生成する"""
     resolved_path = find_template_file(template_path)
     if not resolved_path:
         raise FileNotFoundError(
@@ -358,20 +407,24 @@ def build_presentation_bytes(
     if len(prs.slides) < 1:
         raise ValueError("テンプレートにスライドが含まれていません。")
 
+    # 1枚目＝表紙用、2枚目＝コンテンツ用ひな形
     cover_slide = prs.slides[0]
-    template_content_slide = prs.slides[1] if len(prs.slides) >= 2 else prs.slides[0]
+    content_template_slide = prs.slides[1] if len(prs.slides) >= 2 else prs.slides[0]
 
+    # 表紙（1枚目）のみ更新
     populate_cover_slide(cover_slide, title, client, version, update_date)
 
+    # コンテンツスライド（2枚目以降）は content_template_slide を複製して作成
     for idx, s_data in enumerate(slides_data, start=1):
-        new_slide = clone_slide(prs, template_content_slide)
+        new_slide = clone_slide_preserving_layout(prs, content_template_slide)
         populate_content_slide(new_slide, s_data, page_num=idx)
 
+    # テンプレートの2枚目（コンテンツひな形そのもの）が先頭側に残っている場合は削除
     if len(prs.slides) >= 2 and len(slides_data) >= 1:
         xml_slides = prs.slides._sldIdLst
-        sld_id_to_remove = xml_slides[1]
-        prs.part.drop_rel(sld_id_to_remove.rId)
-        xml_slides.remove(sld_id_to_remove)
+        template_content_sld_id = xml_slides[1]
+        prs.part.drop_rel(template_content_sld_id.rId)
+        xml_slides.remove(template_content_sld_id)
 
     out = io.BytesIO()
     prs.save(out)
