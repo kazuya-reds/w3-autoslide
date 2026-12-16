@@ -78,8 +78,8 @@ SYSTEM_INSTRUCTION = """
    - "three_cols"：上部に大見出し＋リード文、中央に3列カード（番号01〜03＋見出し＋本文）、下部に補足見出し＋本文
    - "split_main_sub"：左に大見出し＋リード文＋箇条書き（3〜4項目）、右に補足パネル（見出し＋本文）
    - "before_after"：左にBefore枠、右にAfter枠（各見出し＋本文）、下部に補足見出し＋本文
-   - "horizontal_steps"：STEP 1〜5（最大5個）を横並びのカードで順番に示す構成
-   - "vertical_steps"：STEP 1〜5（最大5個）を縦並びの横長バーで順番に示す構成
+   - "horizontal_steps"：横並びのステップカード（各項目は期間・フェーズや見出しをtitle、内容をdetailに入れる）
+   - "vertical_steps"：縦並びのステップバー（各項目はtitle、detailを入れる）
    - "lead_summary"：中央に大きなキーメッセージ、下に補足見出し＋本文、最下部に「左ラベル＋右説明」の横並びブロック
    - "grid_matrix"：2×2（最大4個）の枠カードで見出し＋本文を整理する構成
 7. 各スライドは以下のフィールドを持つオブジェクトにしてください：
@@ -177,6 +177,46 @@ def clean_chapter_title(chapter: str) -> str:
     return re.sub(r"^\s*\d{1,2}\s*[\|\｜:：．.\-－/／\s]+", "", chapter).strip()
 
 
+def clean_item_title(title: str) -> str:
+    """項目見出し頭の重複番号やSTEP表記を除去する"""
+    if not title:
+        return ""
+    s = title.strip()
+    s = re.sub(r"^\s*0?[1-9]\s*[\.．:：\-－/／\s]+", "", s).strip()
+    s = re.sub(r"^\s*STEP\s*\d+\s*[:：\-－/／\s]*", "", s, flags=re.IGNORECASE).strip()
+    return s
+
+
+def wrap_natural_japanese(text: str, max_chars: int = 18) -> str:
+    """文字量に応じて自然な位置（読点・記号・助詞の後）で改行を入れる"""
+    if not text:
+        return ""
+    if "\n" in text:
+        return "\n".join(wrap_natural_japanese(line, max_chars=max_chars) for line in text.split("\n"))
+
+    s = text.strip()
+    if len(s) <= max_chars:
+        return s
+
+    lines = []
+    while len(s) > max_chars:
+        window = s[: max_chars + 3]
+        cut = -1
+        for sep in ["、", "。", "・", "／", "/", "：", ":", "）", "」", "を", "に", "で", "が", "は", "と"]:
+            pos = window.rfind(sep)
+            if pos >= max(4, max_chars - 7):
+                cut = pos + len(sep)
+                break
+        if cut <= 0 or cut >= len(s):
+            cut = max_chars
+        lines.append(s[:cut].rstrip())
+        s = s[cut:].lstrip()
+
+    if s:
+        lines.append(s)
+    return "\n".join(lines)
+
+
 def is_ascii_or_alnum_only(text: str) -> bool:
     if not text:
         return False
@@ -239,6 +279,52 @@ def write_rich_text_to_frame(
             for chunk in chunks:
                 r = p.add_run()
                 set_run_mixed_font(r, chunk, size_pt, color, bold)
+
+
+def write_heading_and_body_to_frame(
+    text_frame,
+    heading: str,
+    body: str,
+    heading_size_pt: float = 13.5,
+    body_size_pt: float = 11.5,
+    heading_color: RGBColor = COLOR_TEXT,
+    body_color: RGBColor = COLOR_TEXT,
+    line_spacing: float = 1.18,
+    vertical_anchor: MSO_ANCHOR = MSO_ANCHOR.TOP,
+):
+    """見出し（太字・やや大きめ）＋本文を1つのテキストフレームに書き込む"""
+    if text_frame is None:
+        return
+    text_frame.word_wrap = True
+    text_frame.vertical_anchor = vertical_anchor
+
+    # 既存段落を整理
+    while len(text_frame.paragraphs) > 1:
+        p_elem = text_frame.paragraphs[-1]._p
+        p_elem.getparent().remove(p_elem)
+
+    p0 = text_frame.paragraphs[0]
+    p0.alignment = PP_ALIGN.LEFT
+    p0.line_spacing = line_spacing
+    for r in list(p0.runs):
+        p0._p.remove(r._r)
+
+    if heading:
+        for chunk in split_by_script(heading):
+            r = p0.add_run()
+            set_run_mixed_font(r, chunk, heading_size_pt, heading_color, True)
+
+    if body:
+        body_lines = body.split("\n")
+        for b_idx, b_line in enumerate(body_lines):
+            target_p = p0 if (not heading and b_idx == 0) else text_frame.add_paragraph()
+            target_p.alignment = PP_ALIGN.LEFT
+            target_p.line_spacing = line_spacing
+            for r in list(target_p.runs):
+                target_p._p.remove(r._r)
+            for chunk in split_by_script(b_line):
+                r = target_p.add_run()
+                set_run_mixed_font(r, chunk, body_size_pt, body_color, False)
 
 
 def replace_placeholder_in_shape(
@@ -473,7 +559,7 @@ def normalize_items(slide_data: dict) -> list[dict]:
 
 
 def render_pattern_body(slide, slide_data: dict, slide_w: float, slide_h: float):
-    """見本7パターンに基づき、茶色の線から間隔を空けて描画する"""
+    """見本7パターン＋P1〜P4の細かい指定を反映して描画する"""
     pattern = slide_data.get("pattern", "three_cols")
     main_heading = str(slide_data.get("main_heading") or "").strip()
     body = str(slide_data.get("body") or "").strip()
@@ -488,26 +574,35 @@ def render_pattern_body(slide, slide_data: dict, slide_w: float, slide_h: float)
     area_h = max(Inches(2.4), content_bottom - top_start)
 
     # ------------------------------------------
-    # 01 キーメッセージ＋3カラム要点
+    # P1: 01 キーメッセージ＋3カラム要点
     # ------------------------------------------
     if pattern == "three_cols":
-        h_box = slide.shapes.add_textbox(margin_x, top_start, usable_w, Inches(0.48))
+        h_box = slide.shapes.add_textbox(margin_x, top_start, usable_w, Inches(0.46))
         write_rich_text_to_frame(
             h_box.text_frame, main_heading, size_pt=17, color=COLOR_TEXT, bold=True, line_spacing=1.15
         )
 
-        cur_y = top_start + Inches(0.52)
+        cur_y = top_start + Inches(0.5)
         if body:
-            b_box = slide.shapes.add_textbox(margin_x, cur_y, usable_w, Inches(0.58))
+            b_box = slide.shapes.add_textbox(margin_x, cur_y, usable_w, Inches(0.54))
             write_rich_text_to_frame(
-                b_box.text_frame, body, size_pt=11.5, color=COLOR_TEXT, bold=False, line_spacing=1.15
+                b_box.text_frame,
+                wrap_natural_japanese(body, max_chars=52),
+                size_pt=11.5,
+                color=COLOR_TEXT,
+                bold=False,
+                line_spacing=1.15,
             )
-            cur_y += Inches(0.62)
+            cur_y += Inches(0.58)
 
         has_footer_note = bool(sub_heading or sub_body)
         footer_h = Inches(0.78) if has_footer_note else Inches(0)
-        cols_top = cur_y + Inches(0.14)
-        cols_h = max(Inches(1.65), content_bottom - cols_top - footer_h - (Inches(0.18) if has_footer_note else Inches(0)))
+        # 数字01〜03がカード上端にかかるため、カード開始位置を少し下げる
+        cols_top = cur_y + Inches(0.24)
+        cols_h = max(
+            Inches(1.65),
+            content_bottom - cols_top - footer_h - (Inches(0.16) if has_footer_note else Inches(0)),
+        )
 
         three_items = items[:3]
         while len(three_items) < 3:
@@ -518,103 +613,171 @@ def render_pattern_body(slide, slide_data: dict, slide_w: float, slide_h: float)
 
         for idx, it in enumerate(three_items):
             x = margin_x + idx * (col_w + gap)
-            num_lbl = slide.shapes.add_textbox(x, cols_top, col_w, Inches(0.36))
-            write_rich_text_to_frame(
-                num_lbl.text_frame, f"{idx + 1:02d}", size_pt=18, color=COLOR_ACCENT, bold=True, line_spacing=1.0
-            )
+            clean_t = clean_item_title(it["title"])
+            wrapped_t = wrap_natural_japanese(clean_t, max_chars=14)
+            wrapped_d = wrap_natural_japanese(it["detail"], max_chars=22)
 
-            card_top = cols_top + Inches(0.38)
-            card_h = max(Inches(1.2), cols_h - Inches(0.38))
+            # カード本体（上部から少し下げ、数字が枠にかかるように配置）
+            card_top = cols_top + Inches(0.16)
+            card_h = max(Inches(1.3), cols_h - Inches(0.16))
             card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, card_top, col_w, card_h)
             card.adjustments[0] = 0.06
             card.fill.solid()
             card.fill.fore_color.rgb = COLOR_BG_BEIGE
             card.line.fill.background()
 
-            # カード内見出し
-            t_box = slide.shapes.add_textbox(x + Inches(0.18), card_top + Inches(0.18), col_w - Inches(0.36), Inches(0.62))
+            # 01, 02, 03：少し大きめ（24pt）で見本のように枠にかかる位置へ配置
+            num_lbl = slide.shapes.add_textbox(x + Inches(0.12), cols_top - Inches(0.06), Inches(1.1), Inches(0.46))
+            write_rich_text_to_frame(
+                num_lbl.text_frame,
+                f"{idx + 1:02d}",
+                size_pt=24,
+                color=COLOR_ACCENT,
+                bold=True,
+                line_spacing=1.0,
+            )
+
+            # カード内見出し（左揃え・先頭番号なし）
+            t_box = slide.shapes.add_textbox(
+                x + Inches(0.2), card_top + Inches(0.32), col_w - Inches(0.4), Inches(0.58)
+            )
             write_rich_text_to_frame(
                 t_box.text_frame,
-                it["title"],
+                wrapped_t,
                 size_pt=12.5,
                 color=COLOR_TEXT,
                 bold=True,
                 line_spacing=1.15,
                 vertical_anchor=MSO_ANCHOR.MIDDLE,
-                alignment=PP_ALIGN.CENTER,
+                alignment=PP_ALIGN.LEFT,
             )
 
             # 区切り線（ゴールド）
-            line_y = card_top + Inches(0.86)
-            rule = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, x + Inches(0.22), line_y, col_w - Inches(0.44), Inches(0.015))
+            line_y = card_top + Inches(0.96)
+            rule = slide.shapes.add_shape(
+                MSO_SHAPE.RECTANGLE, x + Inches(0.2), line_y, col_w - Inches(0.4), Inches(0.015)
+            )
             rule.fill.solid()
             rule.fill.fore_color.rgb = COLOR_ACCENT
             rule.line.fill.background()
 
-            # カード内本文
+            # カード内本文（左揃え・適宜改行）
             d_box = slide.shapes.add_textbox(
-                x + Inches(0.18),
+                x + Inches(0.2),
                 line_y + Inches(0.1),
-                col_w - Inches(0.36),
-                max(Inches(0.4), card_h - (line_y - card_top) - Inches(0.16)),
+                col_w - Inches(0.4),
+                max(Inches(0.45), card_h - (line_y - card_top) - Inches(0.16)),
             )
             write_rich_text_to_frame(
                 d_box.text_frame,
-                it["detail"],
-                size_pt=10.5,
+                wrapped_d,
+                size_pt=11,
                 color=COLOR_TEXT,
                 bold=False,
-                line_spacing=1.15,
-                alignment=PP_ALIGN.CENTER,
+                line_spacing=1.18,
+                alignment=PP_ALIGN.LEFT,
             )
 
+        # 下部テキスト（「課題解決の方向性」見出しを太字・少し大きめに）
         if has_footer_note:
-            fn_top = cols_top + cols_h + Inches(0.16)
+            fn_top = cols_top + cols_h + Inches(0.14)
             fn_box = slide.shapes.add_textbox(margin_x, fn_top, usable_w, footer_h)
-            fn_txt = f"{sub_heading}\n{sub_body}".strip()
-            write_rich_text_to_frame(
-                fn_box.text_frame, fn_txt, size_pt=11.5, color=COLOR_TEXT, bold=False, line_spacing=1.15
+            write_heading_and_body_to_frame(
+                fn_box.text_frame,
+                heading=sub_heading,
+                body=wrap_natural_japanese(sub_body, max_chars=58),
+                heading_size_pt=13.5,
+                body_size_pt=11.5,
+                heading_color=COLOR_TEXT,
+                body_color=COLOR_TEXT,
+                line_spacing=1.18,
             )
 
     # ------------------------------------------
-    # 02 左右2カラム分割・主従型
+    # P2: 02 左右2カラム分割・主従型
     # ------------------------------------------
     elif pattern == "split_main_sub":
         left_w = usable_w * 0.62
         right_w = usable_w - left_w - Inches(0.32)
         right_x = margin_x + left_w + Inches(0.32)
 
-        h_box = slide.shapes.add_textbox(margin_x, top_start, left_w, Inches(0.85))
+        h_box = slide.shapes.add_textbox(margin_x, top_start, left_w, Inches(0.72))
         write_rich_text_to_frame(
             h_box.text_frame, main_heading, size_pt=17, color=COLOR_TEXT, bold=True, line_spacing=1.2
         )
 
-        cur_y = top_start + Inches(0.92)
+        cur_y = top_start + Inches(0.78)
         if body:
-            b_box = slide.shapes.add_textbox(margin_x, cur_y, left_w, Inches(0.75))
+            b_box = slide.shapes.add_textbox(margin_x, cur_y, left_w, Inches(0.62))
             write_rich_text_to_frame(
-                b_box.text_frame, body, size_pt=11.5, color=COLOR_TEXT, bold=False, line_spacing=1.2
+                b_box.text_frame,
+                wrap_natural_japanese(body, max_chars=44),
+                size_pt=11.5,
+                color=COLOR_TEXT,
+                bold=False,
+                line_spacing=1.18,
             )
-            cur_y += Inches(0.82)
+            cur_y += Inches(0.68)
 
+        # 3つの箇条書き部分は間隔を詰めて配置
         list_items = items[:4]
-        rem_h = max(Inches(1.4), content_bottom - cur_y)
-        row_h = rem_h / max(1, len(list_items))
-
+        item_gap = Inches(0.08)
+        row_h = Inches(0.56)
         for idx, it in enumerate(list_items):
-            ry = cur_y + idx * row_h
-            sq = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, margin_x, ry + Inches(0.08), Inches(0.14), Inches(0.14))
+            ry = cur_y + idx * (row_h + item_gap)
+            if ry + row_h > content_bottom - Inches(0.95):
+                break
+            sq = slide.shapes.add_shape(
+                MSO_SHAPE.RECTANGLE, margin_x, ry + Inches(0.08), Inches(0.13), Inches(0.13)
+            )
             sq.fill.solid()
             sq.fill.fore_color.rgb = COLOR_PRIMARY
             sq.line.fill.background()
 
             txt_box = slide.shapes.add_textbox(margin_x + Inches(0.24), ry, left_w - Inches(0.24), row_h)
-            line_str = f"{it['title']}：{it['detail']}" if (it["title"] and it["detail"]) else (it["title"] or it["detail"])
-            write_rich_text_to_frame(
-                txt_box.text_frame, line_str, size_pt=11.5, color=COLOR_TEXT, bold=False, line_spacing=1.15
-            )
+            raw_t = clean_item_title(it["title"])
+            raw_d = it["detail"]
+            # 見出し部分（「業務フローの整理と標準化」など）を太字に
+            if raw_t and raw_d:
+                write_heading_and_body_to_frame(
+                    txt_box.text_frame,
+                    heading=f"{raw_t}：",
+                    body=wrap_natural_japanese(raw_d, max_chars=36),
+                    heading_size_pt=11.5,
+                    body_size_pt=11.5,
+                    line_spacing=1.15,
+                )
+            else:
+                write_rich_text_to_frame(
+                    txt_box.text_frame,
+                    wrap_natural_japanese(raw_t or raw_d, max_chars=42),
+                    size_pt=11.5,
+                    color=COLOR_TEXT,
+                    bold=True if raw_t and not raw_d else False,
+                    line_spacing=1.15,
+                )
 
-        panel = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, right_x, top_start, right_w, area_h)
+        # 左下：「効果のポイント」（見出し太字・少し大きめ）＋本文
+        p_note_y = content_bottom - Inches(0.82)
+        p_note_box = slide.shapes.add_textbox(margin_x, p_note_y, left_w, Inches(0.82))
+        write_heading_and_body_to_frame(
+            p_note_box.text_frame,
+            heading="効果のポイント",
+            body=wrap_natural_japanese(
+                "導入効果の最大化に向けて、現場の業務負荷を抑えながら着実に定着させます。",
+                max_chars=44,
+            ),
+            heading_size_pt=13.5,
+            body_size_pt=11,
+            line_spacing=1.15,
+        )
+
+        # 右側補足枠：文章量に合わせて高さを抑え、余白が多くなりすぎないようにする
+        wrapped_sub_body = wrap_natural_japanese(sub_body, max_chars=24)
+        sub_line_count = len((wrapped_sub_body or "").splitlines())
+        est_panel_h = max(Inches(1.6), min(area_h, Inches(1.05 + sub_line_count * 0.28)))
+
+        panel = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, right_x, top_start, right_w, est_panel_h)
         panel.adjustments[0] = 0.05
         panel.fill.solid()
         panel.fill.fore_color.rgb = COLOR_BG_BEIGE
@@ -622,21 +785,21 @@ def render_pattern_body(slide, slide_data: dict, slide_w: float, slide_h: float)
 
         tf = panel.text_frame
         tf.word_wrap = True
-        tf.margin_left = Inches(0.24)
-        tf.margin_right = Inches(0.24)
-        tf.margin_top = Inches(0.24)
-        tf.margin_bottom = Inches(0.24)
-        write_rich_text_to_frame(
+        tf.margin_left = Inches(0.22)
+        tf.margin_right = Inches(0.22)
+        tf.margin_top = Inches(0.2)
+        tf.margin_bottom = Inches(0.18)
+        write_heading_and_body_to_frame(
             tf,
-            f"{sub_heading}\n\n{sub_body}".strip(),
-            size_pt=11.5,
-            color=COLOR_TEXT,
-            bold=False,
-            line_spacing=1.25,
+            heading=sub_heading or "本提案の核心",
+            body=wrapped_sub_body,
+            heading_size_pt=14,
+            body_size_pt=11.5,
+            line_spacing=1.22,
         )
 
     # ------------------------------------------
-    # 03 Before / After 対比
+    # P3: 03 Before / After 対比
     # ------------------------------------------
     elif pattern == "before_after":
         has_footer_note = bool(sub_heading or sub_body)
@@ -649,19 +812,18 @@ def render_pattern_body(slide, slide_data: dict, slide_w: float, slide_h: float)
         arrow_x = left_x + col_w + Inches(0.12)
         right_x = arrow_x + arrow_w + Inches(0.12)
 
-        before_item = items[0] if len(items) >= 1 else {"title": "現状の課題", "detail": body}
-        after_item = items[1] if len(items) >= 2 else {"title": "提案後の姿", "detail": sub_body}
+        before_item = items[0] if len(items) >= 1 else {"title": "", "detail": body}
+        after_item = items[1] if len(items) >= 2 else {"title": "", "detail": sub_body}
 
-        # Before ラベル（ゴールド・20pt）
-        b_lbl = slide.shapes.add_textbox(left_x, top_start, col_w, Inches(0.42))
-        write_rich_text_to_frame(b_lbl.text_frame, "Before", size_pt=20, color=COLOR_ACCENT, bold=True, line_spacing=1.0)
+        # Before / After の文字を少し大きく（24pt）、枠の上端に少しかかる位置へ配置
+        b_lbl = slide.shapes.add_textbox(left_x + Inches(0.08), top_start - Inches(0.04), col_w, Inches(0.46))
+        write_rich_text_to_frame(b_lbl.text_frame, "Before", size_pt=24, color=COLOR_ACCENT, bold=True, line_spacing=1.0)
 
-        # After ラベル（赤・20pt）
-        a_lbl = slide.shapes.add_textbox(right_x, top_start, col_w, Inches(0.42))
-        write_rich_text_to_frame(a_lbl.text_frame, "After", size_pt=20, color=COLOR_PRIMARY, bold=True, line_spacing=1.0)
+        a_lbl = slide.shapes.add_textbox(right_x + Inches(0.08), top_start - Inches(0.04), col_w, Inches(0.46))
+        write_rich_text_to_frame(a_lbl.text_frame, "After", size_pt=24, color=COLOR_PRIMARY, bold=True, line_spacing=1.0)
 
-        box_top = top_start + Inches(0.46)
-        box_h = max(Inches(1.5), grid_h - Inches(0.46))
+        box_top = top_start + Inches(0.26)
+        box_h = max(Inches(1.6), grid_h - Inches(0.26))
 
         for x, item_obj, bg_col, line_col in [
             (left_x, before_item, COLOR_BG_BEIGE, COLOR_ACCENT),
@@ -673,37 +835,51 @@ def render_pattern_body(slide, slide_data: dict, slide_w: float, slide_h: float)
             card.fill.fore_color.rgb = bg_col
             card.line.fill.background()
 
-            t_box = slide.shapes.add_textbox(x + Inches(0.22), box_top + Inches(0.18), col_w - Inches(0.44), Inches(0.62))
-            write_rich_text_to_frame(
-                t_box.text_frame,
-                item_obj["title"],
-                size_pt=13,
-                color=COLOR_TEXT,
-                bold=True,
-                line_spacing=1.15,
-                alignment=PP_ALIGN.CENTER,
-            )
+            # グレーの重複ラベル（"Before（現状）" / "After（導入後）"など）は削除
+            raw_t = clean_item_title(item_obj["title"])
+            if re.fullmatch(r"(before|after)(\s*[（\(].*[）\)])?", raw_t, flags=re.IGNORECASE):
+                raw_t = ""
 
-            rule = slide.shapes.add_shape(
-                MSO_SHAPE.RECTANGLE, x + Inches(0.24), box_top + Inches(0.86), col_w - Inches(0.48), Inches(0.015)
-            )
-            rule.fill.solid()
-            rule.fill.fore_color.rgb = line_col
-            rule.line.fill.background()
+            cur_inner_y = box_top + Inches(0.32)
+            if raw_t:
+                t_box = slide.shapes.add_textbox(x + Inches(0.22), cur_inner_y, col_w - Inches(0.44), Inches(0.56))
+                write_rich_text_to_frame(
+                    t_box.text_frame,
+                    wrap_natural_japanese(raw_t, max_chars=20),
+                    size_pt=13.5,
+                    color=COLOR_TEXT,
+                    bold=True,
+                    line_spacing=1.15,
+                    alignment=PP_ALIGN.CENTER,
+                )
+                cur_inner_y += Inches(0.64)
+
+                # 見出し文言がある場合のみ下の罫線を描画
+                rule = slide.shapes.add_shape(
+                    MSO_SHAPE.RECTANGLE, x + Inches(0.24), cur_inner_y, col_w - Inches(0.48), Inches(0.015)
+                )
+                rule.fill.solid()
+                rule.fill.fore_color.rgb = line_col
+                rule.line.fill.background()
+                cur_inner_y += Inches(0.16)
 
             d_box = slide.shapes.add_textbox(
                 x + Inches(0.22),
-                box_top + Inches(0.98),
+                cur_inner_y,
                 col_w - Inches(0.44),
-                max(Inches(0.5), box_h - Inches(1.12)),
+                max(Inches(0.6), box_h - (cur_inner_y - box_top) - Inches(0.18)),
             )
             write_rich_text_to_frame(
-                d_box.text_frame, item_obj["detail"], size_pt=11, color=COLOR_TEXT, bold=False, line_spacing=1.2
+                d_box.text_frame,
+                wrap_natural_japanese(item_obj["detail"], max_chars=28),
+                size_pt=12,
+                color=COLOR_TEXT,
+                bold=False,
+                line_spacing=1.22,
             )
 
-        # 中央矢印
         arrow = slide.shapes.add_shape(
-            MSO_SHAPE.RIGHT_ARROW, arrow_x, box_top + box_h * 0.36, arrow_w, Inches(0.55)
+            MSO_SHAPE.RIGHT_ARROW, arrow_x, box_top + box_h * 0.42, arrow_w, Inches(0.52)
         )
         arrow.fill.solid()
         arrow.fill.fore_color.rgb = COLOR_PRIMARY
@@ -712,23 +888,26 @@ def render_pattern_body(slide, slide_data: dict, slide_w: float, slide_h: float)
         if has_footer_note:
             fn_top = top_start + grid_h + Inches(0.14)
             fn_box = slide.shapes.add_textbox(margin_x, fn_top, usable_w, footer_h)
-            fn_txt = f"{sub_heading}\n{sub_body}".strip()
-            write_rich_text_to_frame(
-                fn_box.text_frame, fn_txt, size_pt=11.5, color=COLOR_TEXT, bold=False, line_spacing=1.15
+            write_heading_and_body_to_frame(
+                fn_box.text_frame,
+                heading=sub_heading,
+                body=wrap_natural_japanese(sub_body, max_chars=58),
+                heading_size_pt=13.5,
+                body_size_pt=11.5,
+                line_spacing=1.18,
             )
 
     # ------------------------------------------
-    # 04 横ステップ・スケジュール
+    # P4: 04 横ステップ・スケジュール
     # ------------------------------------------
     elif pattern == "horizontal_steps":
         step_items = items[:5]
         count = max(1, len(step_items))
         gap = Inches(0.22)
         col_w = (usable_w - gap * (count - 1)) / count
-        card_h = min(Inches(2.55), area_h * 0.72)
+        card_h = min(Inches(2.7), area_h * 0.78)
         hdr_h = Inches(0.46)
 
-        # ステップ間をつなぐ横線
         if count > 1:
             conn_y = top_start + card_h * 0.52
             conn = slide.shapes.add_shape(
@@ -740,55 +919,62 @@ def render_pattern_body(slide, slide_data: dict, slide_w: float, slide_h: float)
 
         for idx, it in enumerate(step_items):
             x = margin_x + idx * (col_w + gap)
+            raw_t = clean_item_title(it["title"])
+            raw_d = it["detail"]
+
+            # 括弧内の期間（例：「1〜2週目」）や見出しを上部に抽出
+            period_match = re.search(r"[（\(]([^）\)]+)[）\)]", raw_t)
+            if period_match:
+                step_heading = period_match.group(1).strip()
+                main_step_body = re.sub(r"[（\(][^）\)]+[）\)]", "", raw_t).strip()
+                if raw_d:
+                    main_step_body = f"{main_step_body}：{raw_d}".strip("：")
+            else:
+                step_heading = raw_t
+                main_step_body = raw_d
 
             card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, top_start, col_w, card_h)
-            card.adjustments[0] = 0.06
+            card.adjustments[0] = 0.08
             card.fill.solid()
             card.fill.fore_color.rgb = COLOR_WHITE
             card.line.color.rgb = COLOR_ACCENT
             card.line.width = Pt(1.25)
 
-            hdr = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, x, top_start, col_w, hdr_h)
+            # 枠上部を角丸で配置（グレーの "STEP 1" 文字は削除し、上部の帯で視覚的区切りを表現）
+            hdr = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, top_start, col_w, hdr_h)
+            hdr.adjustments[0] = 0.35
             hdr.fill.solid()
             hdr.fill.fore_color.rgb = COLOR_ACCENT
             hdr.line.fill.background()
-            write_rich_text_to_frame(
-                hdr.text_frame,
-                f"STEP {idx + 1}",
-                size_pt=12,
-                color=COLOR_WHITE,
-                bold=True,
-                line_spacing=1.0,
-                vertical_anchor=MSO_ANCHOR.MIDDLE,
-                alignment=PP_ALIGN.CENTER,
-            )
 
+            # 上部見出し（「1〜2週目」など）：少し大きめ（14pt）・太字
             t_box = slide.shapes.add_textbox(
-                x + Inches(0.12), top_start + hdr_h + Inches(0.12), col_w - Inches(0.24), Inches(0.58)
+                x + Inches(0.14), top_start + hdr_h + Inches(0.14), col_w - Inches(0.28), Inches(0.46)
             )
             write_rich_text_to_frame(
                 t_box.text_frame,
-                it["title"],
-                size_pt=12,
+                step_heading,
+                size_pt=14,
                 color=COLOR_TEXT,
                 bold=True,
                 line_spacing=1.15,
                 alignment=PP_ALIGN.CENTER,
             )
 
+            # 本文：文字量により余白が多くならないよう少し大きめ（12pt）で配置
             d_box = slide.shapes.add_textbox(
-                x + Inches(0.12),
-                top_start + hdr_h + Inches(0.74),
-                col_w - Inches(0.24),
-                max(Inches(0.6), card_h - hdr_h - Inches(0.84)),
+                x + Inches(0.14),
+                top_start + hdr_h + Inches(0.64),
+                col_w - Inches(0.28),
+                max(Inches(0.85), card_h - hdr_h - Inches(0.76)),
             )
             write_rich_text_to_frame(
                 d_box.text_frame,
-                it["detail"],
-                size_pt=10.5,
+                wrap_natural_japanese(main_step_body, max_chars=16),
+                size_pt=12,
                 color=COLOR_TEXT,
                 bold=False,
-                line_spacing=1.15,
+                line_spacing=1.2,
                 alignment=PP_ALIGN.CENTER,
             )
 
@@ -802,7 +988,6 @@ def render_pattern_body(slide, slide_data: dict, slide_w: float, slide_h: float)
         row_h = (area_h - gap * (count - 1)) / count
         badge_w = Inches(1.35)
 
-        # 左バッジ間をつなぐ縦線
         if count > 1:
             v_line = slide.shapes.add_shape(
                 MSO_SHAPE.RECTANGLE,
@@ -849,12 +1034,12 @@ def render_pattern_body(slide, slide_data: dict, slide_w: float, slide_h: float)
             tf.margin_right = Inches(0.22)
             tf.margin_top = Inches(0.08)
             tf.margin_bottom = Inches(0.08)
-            write_rich_text_to_frame(
+            write_heading_and_body_to_frame(
                 tf,
-                f"{it['title']}\n{it['detail']}".strip(),
-                size_pt=11.5,
-                color=COLOR_TEXT,
-                bold=True,
+                heading=clean_item_title(it["title"]),
+                body=it["detail"],
+                heading_size_pt=12.5,
+                body_size_pt=11.5,
                 line_spacing=1.15,
                 vertical_anchor=MSO_ANCHOR.MIDDLE,
             )
@@ -947,12 +1132,12 @@ def render_pattern_body(slide, slide_data: dict, slide_w: float, slide_h: float)
             tf.margin_right = Inches(0.24)
             tf.margin_top = Inches(0.18)
             tf.margin_bottom = Inches(0.18)
-            write_rich_text_to_frame(
+            write_heading_and_body_to_frame(
                 tf,
-                f"{it['title']}\n\n{it['detail']}".strip(),
-                size_pt=11.5,
-                color=COLOR_TEXT,
-                bold=False,
+                heading=clean_item_title(it["title"]),
+                body=wrap_natural_japanese(it["detail"], max_chars=28),
+                heading_size_pt=13,
+                body_size_pt=11.5,
                 line_spacing=1.2,
             )
 
