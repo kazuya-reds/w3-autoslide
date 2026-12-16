@@ -27,16 +27,36 @@ st.set_page_config(
 TEMPLATE_PATH = "資料作成テンプレート_A4横_2.pptx"
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 
-COLOR_PRIMARY = RGBColor(0xDE, 0x07, 0x16)  # #de0716（赤）
-COLOR_ACCENT = RGBColor(0x9F, 0x7D, 0x41)   # #9f7d41（ゴールド）
-COLOR_TEXT = RGBColor(0x33, 0x33, 0x33)     # #333333（文字色）
-COLOR_BG_SOFT = RGBColor(0xFA, 0xF8, 0xF5)
-COLOR_BG_TINT = RGBColor(0xFD, 0xF4, 0xF4)
-COLOR_LINE = RGBColor(0xE2, 0xDC, 0xD2)
+COLOR_PRIMARY = RGBColor(0xDE, 0x07, 0x16)   # #de0716（赤）
+COLOR_ACCENT = RGBColor(0x9F, 0x7D, 0x41)    # #9f7d41（ゴールド・茶系）
+COLOR_TEXT = RGBColor(0x33, 0x33, 0x33)      # #333333（文字色）
+COLOR_BG_BEIGE = RGBColor(0xF3, 0xF0, 0xEA)  # 淡いベージュ背景
+COLOR_BG_ROSE = RGBColor(0xFC, 0xF2, 0xF2)   # After用の淡い赤系背景
+COLOR_CONN = RGBColor(0xE5, 0xDF, 0xD5)      # ステップ接続ライン
 COLOR_WHITE = RGBColor(0xFF, 0xFF, 0xFF)
 
 FONT_JP = "Meiryo"
 FONT_EN = "Arial"
+
+LAYOUT_OPTIONS = [
+    "three_cols",
+    "split_main_sub",
+    "before_after",
+    "horizontal_steps",
+    "vertical_steps",
+    "lead_summary",
+    "grid_matrix",
+]
+
+LAYOUT_LABELS = {
+    "three_cols": "01 キーメッセージ＋3カラム要点",
+    "split_main_sub": "02 左右2カラム分割・主従型",
+    "before_after": "03 Before / After 対比",
+    "horizontal_steps": "04 横ステップ・スケジュール",
+    "vertical_steps": "05 縦ステップ・スケジュール",
+    "lead_summary": "06 結論・数字ハイライト＋補足",
+    "grid_matrix": "07 マトリクス／2×2・比較リスト",
+}
 
 DEFAULT_MEMO = """・背景・課題：見積作成や定型業務が手作業や複数ツールに分散しており、作成リードタイムが長く、転記ミスや属人化が起きている
 ・提案の方向性：業務フローの整理・標準化とツール連携・自動化を組み合わせ、短期間で効果が出る領域から段階的に導入する
@@ -51,35 +71,36 @@ SYSTEM_INSTRUCTION = """
 【厳守ルール】
 1. 出力は必ず有効なJSONオブジェクトのみとし、説明文やマークダウンのコードブロック記号（```）は含めないでください。
 2. 入力メモにない架空の数値・実績・金額・断定的な効果は捏造せず、メモの範囲内で論理的かつ分かりやすく構成してください。
-3. スライド枚数は5〜6枚程度を目安に組み立ててください（表紙は別途生成されるため本文スライドのみ）。
-4. "chapter" には先頭に「01 | 」などの番号を付けず、章の名称のみを入れてください（例：「現状の課題」「提案の全体像」「進め方」「期待される効果」）。番号はシステム側で自動付与します。
-5. スライドの内容に応じて "layout_type" を variably 使い分けてください（全スライド同じにしない）：
-   - "cards"：複数の要点・メリットをアイコン付きカードで並べる構成
-   - "steps"：順序・スケジュール・導入ステップをアイコンと流れで示す構成
-   - "split"：左にアイコン付き箇条書き、右に補足カードを出す2カラム構成
-   - "comparison"：現状（Before）と提案後（After）の対比を見せる構成
-6. アイコン（"icon"）には内容に合う絵文字や記号を1〜2文字入れてください（例："⚠️", "🔄", "⚡", "🎯", "🛠️", "📈", "⏱️", "📌", "✅", "🚀"）。
+3. スライド枚数は5〜7枚程度を目安に組み立ててください（表紙は別途生成されるため本文スライドのみ）。
+4. 絵文字は一切使わないでください。番号・記号・枠線・タイポグラフィで整理してください。
+5. "chapter" には先頭に「01 」などの番号を付けず、章の名称のみを入れてください（例：「現状の課題」「提案の全体像」「進め方」「期待される効果」）。
+6. "pattern" はスライド内容に合わせて次の7種から選び、1つの提案書内で単調にならないよう使い分けてください：
+   - "three_cols"：上部に大見出し＋リード文、中央に3列カード（番号01〜03＋見出し＋本文）、下部に補足見出し＋本文
+   - "split_main_sub"：左に大見出し＋リード文＋箇条書き（3〜4項目）、右に補足パネル（見出し＋本文）
+   - "before_after"：左にBefore枠、右にAfter枠（各見出し＋本文）、下部に補足見出し＋本文
+   - "horizontal_steps"：STEP 1〜5（最大5個）を横並びのカードで順番に示す構成
+   - "vertical_steps"：STEP 1〜5（最大5個）を縦並びの横長バーで順番に示す構成
+   - "lead_summary"：中央に大きなキーメッセージ、下に補足見出し＋本文、最下部に「左ラベル＋右説明」の横並びブロック
+   - "grid_matrix"：2×2（最大4個）の枠カードで見出し＋本文を整理する構成
 7. 各スライドは以下のフィールドを持つオブジェクトにしてください：
-   - "chapter": string（番号なしの章タイトル、12文字以内目安）
-   - "layout_type": "cards" | "steps" | "split" | "comparison"
-   - "icon": string（スライドのテーマを表すアイコン）
-   - "main_heading": string（スライドの核心となる見出し、30文字以内目安）
-   - "body": string（簡潔な説明文、95文字以内目安、改行\n可）
-   - "items": list[{"icon": string, "title": string, "detail": string}]（2〜4個の項目。各titleは14文字以内、detailは35文字以内目安）
-   - "sub_heading": string（補足エリアの見出し、14文字以内目安）
-   - "sub_body": string（補足エリアの簡潔な内容、80文字以内目安、改行\n可）
+   - "chapter": string（番号なしの章タイトル、14文字以内目安）
+   - "pattern": "three_cols" | "split_main_sub" | "before_after" | "horizontal_steps" | "vertical_steps" | "lead_summary" | "grid_matrix"
+   - "main_heading": string（大見出しまたはキーメッセージ、36文字以内目安）
+   - "body": string（リード文や補足説明、100文字以内目安、改行\n可）
+   - "items": list[{"title": string, "detail": string}]（patternに応じた項目リスト。各titleは18文字以内、detailは55文字以内目安）
+   - "sub_heading": string（補足エリアの見出し、24文字以内目安）
+   - "sub_body": string（補足エリアの本文、80文字以内目安、改行\n可）
 
 JSONスキーマ：
 {
   "slides": [
     {
       "chapter": "string",
-      "layout_type": "cards",
-      "icon": "📌",
+      "pattern": "three_cols",
       "main_heading": "string",
       "body": "string",
       "items": [
-        {"icon": "✅", "title": "string", "detail": "string"}
+        {"title": "string", "detail": "string"}
       ],
       "sub_heading": "string",
       "sub_body": "string"
@@ -153,7 +174,7 @@ def clean_chapter_title(chapter: str) -> str:
     """先頭に重複する番号があれば除去する"""
     if not chapter:
         return ""
-    return re.sub(r"^\s*\d{1,2}\s*[\|\｜:：．.\-－/／]\s*", "", chapter).strip()
+    return re.sub(r"^\s*\d{1,2}\s*[\|\｜:：．.\-－/／\s]+", "", chapter).strip()
 
 
 def is_ascii_or_alnum_only(text: str) -> bool:
@@ -176,7 +197,7 @@ def set_run_mixed_font(run, text: str, size_pt: float, color: RGBColor, bold: bo
 
 
 def split_by_script(text: str):
-    """文字列を「英数字・記号の連続」と「それ以外（日本語・絵文字など）」に分割する"""
+    """文字列を「英数字・記号の連続」と「それ以外」に分割する"""
     if not text:
         return []
     tokens = re.findall(
@@ -306,7 +327,7 @@ def replace_placeholder_in_shape(
 
 
 # ==========================================
-# スライド複製・不要要素除去・図形＋アイコン描画
+# スライド複製・不要要素除去・7パターン描画
 # ==========================================
 def clone_slide_preserving_layout(prs: Presentation, source_slide):
     """元のスライドレイアウトと図形・背景を保持して複製し、末尾に追加する"""
@@ -405,36 +426,6 @@ def sanitize_content_slide(slide, slide_h: float):
                 continue
 
 
-def add_icon_badge(slide, left, top, size, icon_str: str, bg_color: RGBColor, border_color: RGBColor = None):
-    """丸型・角丸バッジ内にアイコンを配置する"""
-    badge = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, top, size, size)
-    badge.adjustments[0] = 0.25
-    badge.fill.solid()
-    badge.fill.fore_color.rgb = bg_color
-    if border_color:
-        badge.line.color.rgb = border_color
-        badge.line.width = Pt(1.25)
-    else:
-        badge.line.fill.background()
-
-    tf = badge.text_frame
-    tf.margin_left = Inches(0.04)
-    tf.margin_right = Inches(0.04)
-    tf.margin_top = Inches(0.02)
-    tf.margin_bottom = Inches(0.02)
-    write_rich_text_to_frame(
-        tf,
-        icon_str or "📌",
-        size_pt=16,
-        color=COLOR_TEXT,
-        bold=True,
-        line_spacing=1.0,
-        vertical_anchor=MSO_ANCHOR.MIDDLE,
-        alignment=PP_ALIGN.CENTER,
-    )
-    return badge
-
-
 def add_header_number_and_title(slide, page_num: int, chapter_title: str, slide_w: float):
     """番号（36pt・赤）とタイトル（28pt・文字色）を1つずつ配置する"""
     num_str = f"{page_num:02d}"
@@ -459,29 +450,21 @@ def add_header_number_and_title(slide, page_num: int, chapter_title: str, slide_
 
 
 def normalize_items(slide_data: dict) -> list[dict]:
-    """AI出力の items（またはフォールバック用の points/body）を整形する"""
+    """AI出力の items を整形する"""
     raw_items = slide_data.get("items") or []
     result = []
     for it in raw_items:
         if isinstance(it, dict):
-            title = str(it.get("title", "")).strip()
-            detail = str(it.get("detail", "")).strip()
-            icon = str(it.get("icon", "")).strip() or "📌"
-            if title or detail:
-                result.append({"icon": icon, "title": title, "detail": detail})
+            t = str(it.get("title", "")).strip()
+            d = str(it.get("detail", "")).strip()
+            if t or d:
+                result.append({"title": t, "detail": d})
         elif isinstance(it, str) and it.strip():
-            result.append({"icon": "📌", "title": it.strip(), "detail": ""})
-
-    if not result:
-        pts = slide_data.get("points") or []
-        for idx, p in enumerate(pts):
-            if str(p).strip():
-                result.append({"icon": f"0{idx+1}", "title": str(p).strip(), "detail": ""})
+            result.append({"title": it.strip(), "detail": ""})
 
     if not result:
         result.append(
             {
-                "icon": "📌",
                 "title": slide_data.get("sub_heading") or "主なポイント",
                 "detail": slide_data.get("body") or slide_data.get("sub_body") or "",
             }
@@ -489,10 +472,9 @@ def normalize_items(slide_data: dict) -> list[dict]:
     return result
 
 
-def render_visual_body(slide, slide_data: dict, slide_w: float, slide_h: float):
-    """茶色の線から間隔を空け、図形＋アイコンでレイアウトを組み立てる"""
-    layout_type = slide_data.get("layout_type", "cards")
-    main_icon = str(slide_data.get("icon") or "📌").strip()
+def render_pattern_body(slide, slide_data: dict, slide_w: float, slide_h: float):
+    """見本7パターンに基づき、茶色の線から間隔を空けて描画する"""
+    pattern = slide_data.get("pattern", "three_cols")
     main_heading = str(slide_data.get("main_heading") or "").strip()
     body = str(slide_data.get("body") or "").strip()
     sub_heading = str(slide_data.get("sub_heading") or "").strip()
@@ -502,87 +484,278 @@ def render_visual_body(slide, slide_data: dict, slide_w: float, slide_h: float):
     margin_x = Inches(0.75)
     usable_w = slide_w - margin_x * 2
     content_bottom = slide_h * 0.81
+    top_start = Inches(1.78)
+    area_h = max(Inches(2.4), content_bottom - top_start)
 
-    # 茶色の線の下に余白を取り、アイコン＋見出しを配置
-    h_top = Inches(1.78)
-    icon_sz = Inches(0.46)
-    add_icon_badge(
-        slide,
-        margin_x,
-        h_top,
-        icon_sz,
-        main_icon,
-        bg_color=COLOR_BG_TINT,
-        border_color=COLOR_PRIMARY,
-    )
-    h_box = slide.shapes.add_textbox(
-        margin_x + icon_sz + Inches(0.14),
-        h_top + Inches(0.03),
-        usable_w - icon_sz - Inches(0.14),
-        Inches(0.5),
-    )
-    write_rich_text_to_frame(
-        h_box.text_frame, main_heading, size_pt=17, color=COLOR_TEXT, bold=True, line_spacing=1.15
-    )
+    # ------------------------------------------
+    # 01 キーメッセージ＋3カラム要点
+    # ------------------------------------------
+    if pattern == "three_cols":
+        h_box = slide.shapes.add_textbox(margin_x, top_start, usable_w, Inches(0.48))
+        write_rich_text_to_frame(
+            h_box.text_frame, main_heading, size_pt=17, color=COLOR_TEXT, bold=True, line_spacing=1.15
+        )
 
-    area_top = h_top + Inches(0.66)
-    area_h = max(Inches(2.2), content_bottom - area_top)
-
-    if layout_type == "steps":
-        # 左：導入説明＋補足カード、右：ステップ図形（番号＋アイコン＋内容）
-        left_w = usable_w * 0.35
-        right_left = margin_x + left_w + Inches(0.28)
-        right_w = max(Inches(3.2), usable_w - left_w - Inches(0.28))
-
+        cur_y = top_start + Inches(0.52)
         if body:
-            b_box = slide.shapes.add_textbox(margin_x, area_top, left_w, Inches(1.35))
+            b_box = slide.shapes.add_textbox(margin_x, cur_y, usable_w, Inches(0.58))
             write_rich_text_to_frame(
-                b_box.text_frame, body, size_pt=12, color=COLOR_TEXT, bold=False, line_spacing=1.2
+                b_box.text_frame, body, size_pt=11.5, color=COLOR_TEXT, bold=False, line_spacing=1.15
+            )
+            cur_y += Inches(0.62)
+
+        has_footer_note = bool(sub_heading or sub_body)
+        footer_h = Inches(0.78) if has_footer_note else Inches(0)
+        cols_top = cur_y + Inches(0.14)
+        cols_h = max(Inches(1.65), content_bottom - cols_top - footer_h - (Inches(0.18) if has_footer_note else Inches(0)))
+
+        three_items = items[:3]
+        while len(three_items) < 3:
+            three_items.append({"title": "", "detail": ""})
+
+        gap = Inches(0.32)
+        col_w = (usable_w - gap * 2) / 3
+
+        for idx, it in enumerate(three_items):
+            x = margin_x + idx * (col_w + gap)
+            num_lbl = slide.shapes.add_textbox(x, cols_top, col_w, Inches(0.36))
+            write_rich_text_to_frame(
+                num_lbl.text_frame, f"{idx + 1:02d}", size_pt=18, color=COLOR_ACCENT, bold=True, line_spacing=1.0
             )
 
-        if sub_heading or sub_body:
-            note_top = area_top + (Inches(1.45) if body else Inches(0))
-            note_h = max(Inches(1.1), content_bottom - note_top)
-            note = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, margin_x, note_top, left_w, note_h)
-            note.adjustments[0] = 0.08
-            note.fill.solid()
-            note.fill.fore_color.rgb = COLOR_BG_SOFT
-            note.line.color.rgb = COLOR_ACCENT
-            note.line.width = Pt(1.25)
-            tf = note.text_frame
-            tf.word_wrap = True
-            tf.margin_left = Inches(0.18)
-            tf.margin_right = Inches(0.18)
-            tf.margin_top = Inches(0.14)
+            card_top = cols_top + Inches(0.38)
+            card_h = max(Inches(1.2), cols_h - Inches(0.38))
+            card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, card_top, col_w, card_h)
+            card.adjustments[0] = 0.06
+            card.fill.solid()
+            card.fill.fore_color.rgb = COLOR_BG_BEIGE
+            card.line.fill.background()
+
+            # カード内見出し
+            t_box = slide.shapes.add_textbox(x + Inches(0.18), card_top + Inches(0.18), col_w - Inches(0.36), Inches(0.62))
             write_rich_text_to_frame(
-                tf,
-                f"💡 {sub_heading}\n{sub_body}".strip(),
-                size_pt=11.5,
+                t_box.text_frame,
+                it["title"],
+                size_pt=12.5,
+                color=COLOR_TEXT,
+                bold=True,
+                line_spacing=1.15,
+                vertical_anchor=MSO_ANCHOR.MIDDLE,
+                alignment=PP_ALIGN.CENTER,
+            )
+
+            # 区切り線（ゴールド）
+            line_y = card_top + Inches(0.86)
+            rule = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, x + Inches(0.22), line_y, col_w - Inches(0.44), Inches(0.015))
+            rule.fill.solid()
+            rule.fill.fore_color.rgb = COLOR_ACCENT
+            rule.line.fill.background()
+
+            # カード内本文
+            d_box = slide.shapes.add_textbox(
+                x + Inches(0.18),
+                line_y + Inches(0.1),
+                col_w - Inches(0.36),
+                max(Inches(0.4), card_h - (line_y - card_top) - Inches(0.16)),
+            )
+            write_rich_text_to_frame(
+                d_box.text_frame,
+                it["detail"],
+                size_pt=10.5,
                 color=COLOR_TEXT,
                 bold=False,
-                line_spacing=1.2,
+                line_spacing=1.15,
+                alignment=PP_ALIGN.CENTER,
             )
 
-        step_items = items[:4]
-        s_count = max(1, len(step_items))
-        s_gap = Inches(0.14)
-        row_h = (area_h - s_gap * (s_count - 1)) / s_count
+        if has_footer_note:
+            fn_top = cols_top + cols_h + Inches(0.16)
+            fn_box = slide.shapes.add_textbox(margin_x, fn_top, usable_w, footer_h)
+            fn_txt = f"{sub_heading}\n{sub_body}".strip()
+            write_rich_text_to_frame(
+                fn_box.text_frame, fn_txt, size_pt=11.5, color=COLOR_TEXT, bold=False, line_spacing=1.15
+            )
+
+    # ------------------------------------------
+    # 02 左右2カラム分割・主従型
+    # ------------------------------------------
+    elif pattern == "split_main_sub":
+        left_w = usable_w * 0.62
+        right_w = usable_w - left_w - Inches(0.32)
+        right_x = margin_x + left_w + Inches(0.32)
+
+        h_box = slide.shapes.add_textbox(margin_x, top_start, left_w, Inches(0.85))
+        write_rich_text_to_frame(
+            h_box.text_frame, main_heading, size_pt=17, color=COLOR_TEXT, bold=True, line_spacing=1.2
+        )
+
+        cur_y = top_start + Inches(0.92)
+        if body:
+            b_box = slide.shapes.add_textbox(margin_x, cur_y, left_w, Inches(0.75))
+            write_rich_text_to_frame(
+                b_box.text_frame, body, size_pt=11.5, color=COLOR_TEXT, bold=False, line_spacing=1.2
+            )
+            cur_y += Inches(0.82)
+
+        list_items = items[:4]
+        rem_h = max(Inches(1.4), content_bottom - cur_y)
+        row_h = rem_h / max(1, len(list_items))
+
+        for idx, it in enumerate(list_items):
+            ry = cur_y + idx * row_h
+            sq = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, margin_x, ry + Inches(0.08), Inches(0.14), Inches(0.14))
+            sq.fill.solid()
+            sq.fill.fore_color.rgb = COLOR_PRIMARY
+            sq.line.fill.background()
+
+            txt_box = slide.shapes.add_textbox(margin_x + Inches(0.24), ry, left_w - Inches(0.24), row_h)
+            line_str = f"{it['title']}：{it['detail']}" if (it["title"] and it["detail"]) else (it["title"] or it["detail"])
+            write_rich_text_to_frame(
+                txt_box.text_frame, line_str, size_pt=11.5, color=COLOR_TEXT, bold=False, line_spacing=1.15
+            )
+
+        panel = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, right_x, top_start, right_w, area_h)
+        panel.adjustments[0] = 0.05
+        panel.fill.solid()
+        panel.fill.fore_color.rgb = COLOR_BG_BEIGE
+        panel.line.fill.background()
+
+        tf = panel.text_frame
+        tf.word_wrap = True
+        tf.margin_left = Inches(0.24)
+        tf.margin_right = Inches(0.24)
+        tf.margin_top = Inches(0.24)
+        tf.margin_bottom = Inches(0.24)
+        write_rich_text_to_frame(
+            tf,
+            f"{sub_heading}\n\n{sub_body}".strip(),
+            size_pt=11.5,
+            color=COLOR_TEXT,
+            bold=False,
+            line_spacing=1.25,
+        )
+
+    # ------------------------------------------
+    # 03 Before / After 対比
+    # ------------------------------------------
+    elif pattern == "before_after":
+        has_footer_note = bool(sub_heading or sub_body)
+        footer_h = Inches(0.75) if has_footer_note else Inches(0)
+        grid_h = max(Inches(2.0), area_h - footer_h - (Inches(0.16) if has_footer_note else Inches(0)))
+
+        arrow_w = Inches(0.55)
+        col_w = (usable_w - arrow_w - Inches(0.24)) / 2
+        left_x = margin_x
+        arrow_x = left_x + col_w + Inches(0.12)
+        right_x = arrow_x + arrow_w + Inches(0.12)
+
+        before_item = items[0] if len(items) >= 1 else {"title": "現状の課題", "detail": body}
+        after_item = items[1] if len(items) >= 2 else {"title": "提案後の姿", "detail": sub_body}
+
+        # Before ラベル（ゴールド・20pt）
+        b_lbl = slide.shapes.add_textbox(left_x, top_start, col_w, Inches(0.42))
+        write_rich_text_to_frame(b_lbl.text_frame, "Before", size_pt=20, color=COLOR_ACCENT, bold=True, line_spacing=1.0)
+
+        # After ラベル（赤・20pt）
+        a_lbl = slide.shapes.add_textbox(right_x, top_start, col_w, Inches(0.42))
+        write_rich_text_to_frame(a_lbl.text_frame, "After", size_pt=20, color=COLOR_PRIMARY, bold=True, line_spacing=1.0)
+
+        box_top = top_start + Inches(0.46)
+        box_h = max(Inches(1.5), grid_h - Inches(0.46))
+
+        for x, item_obj, bg_col, line_col in [
+            (left_x, before_item, COLOR_BG_BEIGE, COLOR_ACCENT),
+            (right_x, after_item, COLOR_BG_ROSE, COLOR_PRIMARY),
+        ]:
+            card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, box_top, col_w, box_h)
+            card.adjustments[0] = 0.05
+            card.fill.solid()
+            card.fill.fore_color.rgb = bg_col
+            card.line.fill.background()
+
+            t_box = slide.shapes.add_textbox(x + Inches(0.22), box_top + Inches(0.18), col_w - Inches(0.44), Inches(0.62))
+            write_rich_text_to_frame(
+                t_box.text_frame,
+                item_obj["title"],
+                size_pt=13,
+                color=COLOR_TEXT,
+                bold=True,
+                line_spacing=1.15,
+                alignment=PP_ALIGN.CENTER,
+            )
+
+            rule = slide.shapes.add_shape(
+                MSO_SHAPE.RECTANGLE, x + Inches(0.24), box_top + Inches(0.86), col_w - Inches(0.48), Inches(0.015)
+            )
+            rule.fill.solid()
+            rule.fill.fore_color.rgb = line_col
+            rule.line.fill.background()
+
+            d_box = slide.shapes.add_textbox(
+                x + Inches(0.22),
+                box_top + Inches(0.98),
+                col_w - Inches(0.44),
+                max(Inches(0.5), box_h - Inches(1.12)),
+            )
+            write_rich_text_to_frame(
+                d_box.text_frame, item_obj["detail"], size_pt=11, color=COLOR_TEXT, bold=False, line_spacing=1.2
+            )
+
+        # 中央矢印
+        arrow = slide.shapes.add_shape(
+            MSO_SHAPE.RIGHT_ARROW, arrow_x, box_top + box_h * 0.36, arrow_w, Inches(0.55)
+        )
+        arrow.fill.solid()
+        arrow.fill.fore_color.rgb = COLOR_PRIMARY
+        arrow.line.fill.background()
+
+        if has_footer_note:
+            fn_top = top_start + grid_h + Inches(0.14)
+            fn_box = slide.shapes.add_textbox(margin_x, fn_top, usable_w, footer_h)
+            fn_txt = f"{sub_heading}\n{sub_body}".strip()
+            write_rich_text_to_frame(
+                fn_box.text_frame, fn_txt, size_pt=11.5, color=COLOR_TEXT, bold=False, line_spacing=1.15
+            )
+
+    # ------------------------------------------
+    # 04 横ステップ・スケジュール
+    # ------------------------------------------
+    elif pattern == "horizontal_steps":
+        step_items = items[:5]
+        count = max(1, len(step_items))
+        gap = Inches(0.22)
+        col_w = (usable_w - gap * (count - 1)) / count
+        card_h = min(Inches(2.55), area_h * 0.72)
+        hdr_h = Inches(0.46)
+
+        # ステップ間をつなぐ横線
+        if count > 1:
+            conn_y = top_start + card_h * 0.52
+            conn = slide.shapes.add_shape(
+                MSO_SHAPE.RECTANGLE, margin_x + col_w * 0.5, conn_y, usable_w - col_w, Inches(0.08)
+            )
+            conn.fill.solid()
+            conn.fill.fore_color.rgb = COLOR_CONN
+            conn.line.fill.background()
 
         for idx, it in enumerate(step_items):
-            y = area_top + idx * (row_h + s_gap)
-            accent = COLOR_PRIMARY if idx % 2 == 0 else COLOR_ACCENT
+            x = margin_x + idx * (col_w + gap)
 
-            # ステップ番号ピル
-            pill_w = Inches(0.82)
-            pill = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, right_left, y, pill_w, row_h)
-            pill.adjustments[0] = 0.2
-            pill.fill.solid()
-            pill.fill.fore_color.rgb = accent
-            pill.line.fill.background()
+            card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, top_start, col_w, card_h)
+            card.adjustments[0] = 0.06
+            card.fill.solid()
+            card.fill.fore_color.rgb = COLOR_WHITE
+            card.line.color.rgb = COLOR_ACCENT
+            card.line.width = Pt(1.25)
+
+            hdr = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, x, top_start, col_w, hdr_h)
+            hdr.fill.solid()
+            hdr.fill.fore_color.rgb = COLOR_ACCENT
+            hdr.line.fill.background()
             write_rich_text_to_frame(
-                pill.text_frame,
+                hdr.text_frame,
                 f"STEP {idx + 1}",
-                size_pt=11,
+                size_pt=12,
                 color=COLOR_WHITE,
                 bold=True,
                 line_spacing=1.0,
@@ -590,89 +763,95 @@ def render_visual_body(slide, slide_data: dict, slide_w: float, slide_h: float):
                 alignment=PP_ALIGN.CENTER,
             )
 
-            # ステップ本文カード
-            card_left = right_left + pill_w + Inches(0.12)
-            card_w = max(Inches(2.2), right_w - pill_w - Inches(0.12))
-            box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, card_left, y, card_w, row_h)
+            t_box = slide.shapes.add_textbox(
+                x + Inches(0.12), top_start + hdr_h + Inches(0.12), col_w - Inches(0.24), Inches(0.58)
+            )
+            write_rich_text_to_frame(
+                t_box.text_frame,
+                it["title"],
+                size_pt=12,
+                color=COLOR_TEXT,
+                bold=True,
+                line_spacing=1.15,
+                alignment=PP_ALIGN.CENTER,
+            )
+
+            d_box = slide.shapes.add_textbox(
+                x + Inches(0.12),
+                top_start + hdr_h + Inches(0.74),
+                col_w - Inches(0.24),
+                max(Inches(0.6), card_h - hdr_h - Inches(0.84)),
+            )
+            write_rich_text_to_frame(
+                d_box.text_frame,
+                it["detail"],
+                size_pt=10.5,
+                color=COLOR_TEXT,
+                bold=False,
+                line_spacing=1.15,
+                alignment=PP_ALIGN.CENTER,
+            )
+
+    # ------------------------------------------
+    # 05 縦ステップ・スケジュール
+    # ------------------------------------------
+    elif pattern == "vertical_steps":
+        step_items = items[:5]
+        count = max(1, len(step_items))
+        gap = Inches(0.14)
+        row_h = (area_h - gap * (count - 1)) / count
+        badge_w = Inches(1.35)
+
+        # 左バッジ間をつなぐ縦線
+        if count > 1:
+            v_line = slide.shapes.add_shape(
+                MSO_SHAPE.RECTANGLE,
+                margin_x + badge_w * 0.45,
+                top_start + row_h * 0.5,
+                Inches(0.1),
+                area_h - row_h,
+            )
+            v_line.fill.solid()
+            v_line.fill.fore_color.rgb = COLOR_CONN
+            v_line.line.fill.background()
+
+        for idx, it in enumerate(step_items):
+            y = top_start + idx * (row_h + gap)
+
+            badge = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, margin_x, y, badge_w, row_h)
+            badge.adjustments[0] = 0.15
+            badge.fill.solid()
+            badge.fill.fore_color.rgb = COLOR_ACCENT
+            badge.line.fill.background()
+            write_rich_text_to_frame(
+                badge.text_frame,
+                f"STEP {idx + 1}",
+                size_pt=12.5,
+                color=COLOR_WHITE,
+                bold=True,
+                line_spacing=1.0,
+                vertical_anchor=MSO_ANCHOR.MIDDLE,
+                alignment=PP_ALIGN.CENTER,
+            )
+
+            box_x = margin_x + badge_w + Inches(0.14)
+            box_w = max(Inches(3.0), usable_w - badge_w - Inches(0.14))
+            box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, box_x, y, box_w, row_h)
             box.adjustments[0] = 0.12
             box.fill.solid()
-            box.fill.fore_color.rgb = COLOR_BG_SOFT
-            box.line.color.rgb = COLOR_LINE
+            box.fill.fore_color.rgb = COLOR_BG_BEIGE
+            box.line.color.rgb = COLOR_ACCENT
             box.line.width = Pt(1.0)
 
             tf = box.text_frame
             tf.word_wrap = True
-            tf.margin_left = Inches(0.18)
-            tf.margin_right = Inches(0.18)
-            tf.margin_top = Inches(0.08)
-            tf.margin_bottom = Inches(0.08)
-            line_text = f"{it['icon']}  {it['title']}"
-            if it["detail"]:
-                line_text += f" — {it['detail']}"
-            write_rich_text_to_frame(
-                tf,
-                line_text,
-                size_pt=11.5,
-                color=COLOR_TEXT,
-                bold=False,
-                line_spacing=1.15,
-                vertical_anchor=MSO_ANCHOR.MIDDLE,
-            )
-
-    elif layout_type == "comparison":
-        # リード文＋左右2つの対比パネル＋下部に補足帯
-        banner_h = Inches(0.68) if (sub_heading or sub_body) else Inches(0)
-        body_h = Inches(0.58) if body else Inches(0)
-        if body:
-            b_box = slide.shapes.add_textbox(margin_x, area_top, usable_w, body_h)
-            write_rich_text_to_frame(
-                b_box.text_frame, body, size_pt=12, color=COLOR_TEXT, bold=False, line_spacing=1.15
-            )
-
-        panels_top = area_top + body_h + (Inches(0.12) if body else Inches(0))
-        panels_h = max(Inches(1.8), content_bottom - panels_top - banner_h - (Inches(0.14) if banner_h else Inches(0)))
-
-        half_w = (usable_w - Inches(0.32)) / 2
-        mid_x = margin_x + half_w + Inches(0.32)
-
-        mid_item = items[0] if len(items) >= 1 else {"icon": "⚠️", "title": "現状の課題", "detail": ""}
-        right_item = items[1] if len(items) >= 2 else {"icon": "🚀", "title": "提案後の姿", "detail": ""}
-
-        for p_idx, (p_left, p_item, p_color, p_bg) in enumerate(
-            [
-                (margin_x, mid_item, COLOR_ACCENT, COLOR_BG_SOFT),
-                (mid_x, right_item, COLOR_PRIMARY, COLOR_BG_TINT),
-            ]
-        ):
-            panel = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, p_left, panels_top, half_w, panels_h)
-            panel.adjustments[0] = 0.06
-            panel.fill.solid()
-            panel.fill.fore_color.rgb = p_bg
-            panel.line.color.rgb = p_color
-            panel.line.width = Pt(1.5)
-
-            tf = panel.text_frame
-            tf.word_wrap = True
             tf.margin_left = Inches(0.22)
             tf.margin_right = Inches(0.22)
-            tf.margin_top = Inches(0.18)
-            content = f"{p_item['icon']}  {p_item['title']}\n\n{p_item['detail']}".strip()
+            tf.margin_top = Inches(0.08)
+            tf.margin_bottom = Inches(0.08)
             write_rich_text_to_frame(
-                tf, content, size_pt=12, color=COLOR_TEXT, bold=False, line_spacing=1.25
-            )
-
-        if banner_h > 0:
-            b_top = panels_top + panels_h + Inches(0.14)
-            bar = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, margin_x, b_top, usable_w, banner_h)
-            bar.adjustments[0] = 0.15
-            bar.fill.solid()
-            bar.fill.fore_color.rgb = COLOR_BG_SOFT
-            bar.line.color.rgb = COLOR_ACCENT
-            bar.line.width = Pt(1.25)
-            txt = f"🔑 {sub_heading}：{sub_body}" if (sub_heading and sub_body) else f"🔑 {sub_heading or sub_body}"
-            write_rich_text_to_frame(
-                bar.text_frame,
-                txt,
+                tf,
+                f"{it['title']}\n{it['detail']}".strip(),
                 size_pt=11.5,
                 color=COLOR_TEXT,
                 bold=True,
@@ -680,137 +859,101 @@ def render_visual_body(slide, slide_data: dict, slide_w: float, slide_h: float):
                 vertical_anchor=MSO_ANCHOR.MIDDLE,
             )
 
-    elif layout_type == "split":
-        # 左：アイコン付き項目リスト、右：補足カード
-        left_w = usable_w * 0.62
-        right_left = margin_x + left_w + Inches(0.28)
-        right_w = max(Inches(2.6), usable_w - left_w - Inches(0.28))
-
-        cur_y = area_top
-        if body:
-            b_box = slide.shapes.add_textbox(margin_x, cur_y, left_w, Inches(0.68))
-            write_rich_text_to_frame(
-                b_box.text_frame, body, size_pt=12, color=COLOR_TEXT, bold=False, line_spacing=1.2
-            )
-            cur_y += Inches(0.76)
-
-        list_items = items[:4]
-        rem_h = max(Inches(1.4), content_bottom - cur_y)
-        row_h = (rem_h - Inches(0.1) * max(0, len(list_items) - 1)) / max(1, len(list_items))
-
-        for idx, it in enumerate(list_items):
-            ry = cur_y + idx * (row_h + Inches(0.1))
-            add_icon_badge(
-                slide,
-                margin_x,
-                ry + Inches(0.04),
-                Inches(0.38),
-                it["icon"],
-                bg_color=COLOR_BG_SOFT,
-                border_color=COLOR_ACCENT if idx % 2 else COLOR_PRIMARY,
-            )
-            t_box = slide.shapes.add_textbox(
-                margin_x + Inches(0.48),
-                ry,
-                left_w - Inches(0.48),
-                row_h,
-            )
-            line_str = f"{it['title']}：{it['detail']}" if (it["title"] and it["detail"]) else (it["title"] or it["detail"])
-            write_rich_text_to_frame(
-                t_box.text_frame, line_str, size_pt=11.5, color=COLOR_TEXT, bold=False, line_spacing=1.15
-            )
-
-        panel = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, right_left, area_top, right_w, area_h)
-        panel.adjustments[0] = 0.08
-        panel.fill.solid()
-        panel.fill.fore_color.rgb = COLOR_BG_SOFT
-        panel.line.color.rgb = COLOR_ACCENT
-        panel.line.width = Pt(1.25)
-        tf = panel.text_frame
-        tf.word_wrap = True
-        tf.margin_left = Inches(0.2)
-        tf.margin_right = Inches(0.2)
-        tf.margin_top = Inches(0.18)
+    # ------------------------------------------
+    # 06 結論・数字ハイライト＋補足
+    # ------------------------------------------
+    elif pattern == "lead_summary":
+        lead_box = slide.shapes.add_textbox(margin_x, top_start + Inches(0.15), usable_w, Inches(1.25))
         write_rich_text_to_frame(
-            tf,
-            f"📌 {sub_heading}\n\n{sub_body}".strip(),
+            lead_box.text_frame,
+            main_heading,
+            size_pt=21,
+            color=COLOR_TEXT,
+            bold=True,
+            line_spacing=1.25,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+            alignment=PP_ALIGN.CENTER,
+        )
+
+        if body:
+            mid_box = slide.shapes.add_textbox(margin_x, top_start + Inches(1.55), usable_w, Inches(0.8))
+            write_rich_text_to_frame(
+                mid_box.text_frame, body, size_pt=11.5, color=COLOR_TEXT, bold=False, line_spacing=1.2
+            )
+
+        first_item = items[0] if items else {"title": sub_heading or "補足", "detail": sub_body}
+        bot_h = Inches(0.95)
+        bot_y = content_bottom - bot_h
+        lbl_w = usable_w * 0.28
+        desc_x = margin_x + lbl_w + Inches(0.24)
+        desc_w = max(Inches(3.0), usable_w - lbl_w - Inches(0.24))
+
+        lbl_box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, margin_x, bot_y, lbl_w, bot_h)
+        lbl_box.adjustments[0] = 0.2
+        lbl_box.fill.solid()
+        lbl_box.fill.fore_color.rgb = COLOR_BG_BEIGE
+        lbl_box.line.fill.background()
+        write_rich_text_to_frame(
+            lbl_box.text_frame,
+            first_item["title"] or sub_heading,
+            size_pt=12.5,
+            color=COLOR_TEXT,
+            bold=True,
+            line_spacing=1.15,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+            alignment=PP_ALIGN.CENTER,
+        )
+
+        desc_box = slide.shapes.add_textbox(desc_x, bot_y, desc_w, bot_h)
+        write_rich_text_to_frame(
+            desc_box.text_frame,
+            first_item["detail"] or sub_body,
             size_pt=11.5,
             color=COLOR_TEXT,
             bold=False,
-            line_spacing=1.25,
+            line_spacing=1.2,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
         )
 
+    # ------------------------------------------
+    # 07 マトリクス／2×2・比較リスト
+    # ------------------------------------------
     else:
-        # "cards"：上部に本文＋補足帯、下部にアイコン付きカードを横並び
-        body_h = Inches(0.62) if body else Inches(0)
-        if body:
-            b_box = slide.shapes.add_textbox(margin_x, area_top, usable_w, body_h)
-            write_rich_text_to_frame(
-                b_box.text_frame, body, size_pt=12, color=COLOR_TEXT, bold=False, line_spacing=1.2
-            )
+        four_items = items[:4]
+        while len(four_items) < 4:
+            four_items.append({"title": "", "detail": ""})
 
-        has_sub = bool(sub_heading or sub_body)
-        sub_h = Inches(0.56) if has_sub else Inches(0)
-        cards_top = area_top + body_h + (Inches(0.12) if body else Inches(0))
-        cards_h = max(
-            Inches(1.5),
-            content_bottom - cards_top - sub_h - (Inches(0.14) if has_sub else Inches(0)),
-        )
+        col_gap = Inches(0.32)
+        row_gap = Inches(0.22)
+        cell_w = (usable_w - col_gap) / 2
+        cell_h = (area_h - row_gap) / 2
 
-        card_items = items[:3]
-        count = max(1, len(card_items))
-        gap = Inches(0.22)
-        card_w = (usable_w - gap * (count - 1)) / count
+        for idx, it in enumerate(four_items):
+            r_idx = idx // 2
+            c_idx = idx % 2
+            x = margin_x + c_idx * (cell_w + col_gap)
+            y = top_start + r_idx * (cell_h + row_gap)
 
-        for idx, it in enumerate(card_items):
-            left = margin_x + idx * (card_w + gap)
-            accent = COLOR_PRIMARY if idx == 0 else COLOR_ACCENT
+            cell = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, y, cell_w, cell_h)
+            cell.adjustments[0] = 0.06
+            cell.fill.solid()
+            cell.fill.fore_color.rgb = COLOR_WHITE
+            cell.line.color.rgb = COLOR_ACCENT
+            cell.line.width = Pt(1.25)
 
-            card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, cards_top, card_w, cards_h)
-            card.adjustments[0] = 0.08
-            card.fill.solid()
-            card.fill.fore_color.rgb = COLOR_BG_SOFT
-            card.line.color.rgb = accent
-            card.line.width = Pt(1.25)
-
-            add_icon_badge(
-                slide,
-                left + Inches(0.18),
-                cards_top + Inches(0.16),
-                Inches(0.42),
-                it["icon"],
-                bg_color=COLOR_WHITE,
-                border_color=accent,
-            )
-
-            tf = card.text_frame
+            tf = cell.text_frame
             tf.word_wrap = True
-            tf.margin_left = Inches(0.18)
-            tf.margin_right = Inches(0.18)
-            tf.margin_top = Inches(0.68)
-            tf.margin_bottom = Inches(0.14)
-            card_txt = f"{it['title']}\n{it['detail']}".strip()
+            tf.margin_left = Inches(0.24)
+            tf.margin_right = Inches(0.24)
+            tf.margin_top = Inches(0.18)
+            tf.margin_bottom = Inches(0.18)
             write_rich_text_to_frame(
-                tf, card_txt, size_pt=11.5, color=COLOR_TEXT, bold=False, line_spacing=1.2
-            )
-
-        if has_sub:
-            s_top = cards_top + cards_h + Inches(0.14)
-            s_bar = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, margin_x, s_top, usable_w, sub_h)
-            s_bar.adjustments[0] = 0.15
-            s_bar.fill.solid()
-            s_bar.fill.fore_color.rgb = COLOR_BG_TINT
-            s_bar.line.color.rgb = COLOR_PRIMARY
-            s_bar.line.width = Pt(1.0)
-            s_txt = f"✨ {sub_heading}：{sub_body}" if (sub_heading and sub_body) else f"✨ {sub_heading or sub_body}"
-            write_rich_text_to_frame(
-                s_bar.text_frame,
-                s_txt,
+                tf,
+                f"{it['title']}\n\n{it['detail']}".strip(),
                 size_pt=11.5,
                 color=COLOR_TEXT,
                 bold=False,
-                line_spacing=1.15,
-                vertical_anchor=MSO_ANCHOR.MIDDLE,
+                line_spacing=1.2,
             )
 
 
@@ -820,7 +963,7 @@ def populate_content_slide(slide, slide_data: dict, page_num: int, slide_w: floa
     add_header_number_and_title(
         slide, page_num=page_num, chapter_title=slide_data.get("chapter", ""), slide_w=slide_w
     )
-    render_visual_body(slide, slide_data, slide_w=slide_w, slide_h=slide_h)
+    render_pattern_body(slide, slide_data, slide_w=slide_w, slide_h=slide_h)
 
 
 def build_presentation_bytes(
@@ -965,42 +1108,30 @@ if "slides_data" in st.session_state and st.session_state["slides_data"]:
     slides_list = st.session_state["slides_data"]
     for i, s in enumerate(slides_list):
         clean_chap = clean_chapter_title(s.get("chapter", ""))
+        cur_pat = s.get("pattern", "three_cols")
         with st.expander(
-            f"スライド {i+1:02d}：{s.get('icon', '📌')} {clean_chap} — {s.get('main_heading', '')}",
+            f"スライド {i+1:02d}：{clean_chap} — {s.get('main_heading', '')}",
             expanded=(i < 2),
         ):
-            c1, c2, c3 = st.columns([2, 1, 0.7])
+            c1, c2 = st.columns([2, 1.3])
             with c1:
                 s["chapter"] = st.text_input("タイトル", value=clean_chap, key=f"chap_{i}")
             with c2:
-                layout_options = ["cards", "steps", "split", "comparison"]
-                layout_labels = {
-                    "cards": "カード並び",
-                    "steps": "ステップ流れ",
-                    "split": "2カラム分割",
-                    "comparison": "現状→提案対比",
-                }
-                cur_layout = s.get("layout_type", "cards")
-                s["layout_type"] = st.selectbox(
-                    "レイアウト",
-                    options=layout_options,
-                    index=layout_options.index(cur_layout) if cur_layout in layout_options else 0,
-                    format_func=lambda x: layout_labels.get(x, x),
-                    key=f"lay_{i}",
+                s["pattern"] = st.selectbox(
+                    "レイアウトパターン",
+                    options=LAYOUT_OPTIONS,
+                    index=LAYOUT_OPTIONS.index(cur_pat) if cur_pat in LAYOUT_OPTIONS else 0,
+                    format_func=lambda x: LAYOUT_LABELS.get(x, x),
+                    key=f"pat_{i}",
                 )
-            with c3:
-                s["icon"] = st.text_input("アイコン", value=s.get("icon", "📌"), key=f"ico_{i}")
 
-            s["main_heading"] = st.text_input("見出し", value=s.get("main_heading", ""), key=f"main_{i}")
-            s["body"] = st.text_area("本文", value=s.get("body", ""), height=80, key=f"body_{i}")
+            s["main_heading"] = st.text_input("見出し／キーメッセージ", value=s.get("main_heading", ""), key=f"main_{i}")
+            s["body"] = st.text_area("本文・リード文", value=s.get("body", ""), height=80, key=f"body_{i}")
 
             cur_items = normalize_items(s)
-            item_lines = []
-            for it in cur_items:
-                line = f"{it['icon']} | {it['title']} | {it['detail']}"
-                item_lines.append(line.rstrip(" |"))
+            item_lines = [f"{it['title']} | {it['detail']}".rstrip(" |") for it in cur_items]
             edited_items_txt = st.text_area(
-                "項目（1行1項目：「アイコン | 項目名 | 説明」形式で編集可能）",
+                "項目（1行1項目：「項目タイトル | 詳細」形式で編集可能）",
                 value="\n".join(item_lines),
                 height=105,
                 key=f"items_{i}",
@@ -1010,12 +1141,10 @@ if "slides_data" in st.session_state and st.session_state["slides_data"]:
                 if not raw_l.strip():
                     continue
                 parts = [p.strip() for p in raw_l.split("|")]
-                if len(parts) >= 3:
-                    parsed_items.append({"icon": parts[0] or "📌", "title": parts[1], "detail": " | ".join(parts[2:])})
-                elif len(parts) == 2:
-                    parsed_items.append({"icon": "📌", "title": parts[0], "detail": parts[1]})
+                if len(parts) >= 2:
+                    parsed_items.append({"title": parts[0], "detail": " | ".join(parts[1:])})
                 else:
-                    parsed_items.append({"icon": "📌", "title": parts[0], "detail": ""})
+                    parsed_items.append({"title": parts[0], "detail": ""})
             s["items"] = parsed_items
 
             sc1, sc2 = st.columns([1, 2])
