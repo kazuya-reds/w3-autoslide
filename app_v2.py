@@ -69,8 +69,7 @@ SYSTEM_INSTRUCTION = """
 説得力があり読みやすい提案書スライドの構成JSONを作成してください。
 
 【厳守ルール】
-1. 出力は必ず有効なJSONオブジェクトのみとし、説明文やマークダウンのコードブロック記号（
-```）は含めないでください。
+1. 出力は必ず有効なJSONオブジェクトのみとし、説明文やコードブロック記号は含めないでください。
 2. 入力メモにない架空の数値・実績・金額・断定的な効果は捏造せず、メモの範囲内で論理的かつ分かりやすく構成してください。
 3. スライド枚数は5〜7枚程度を目安に組み立ててください（表紙は別途生成されるため本文スライドのみ）。
 4. 絵文字は一切使わないでください。番号・記号・枠線・タイポグラフィで整理してください。
@@ -191,9 +190,7 @@ def wrap_natural_japanese(text: str, max_chars: int = 24) -> str:
         return s
 
     lines = []
-    # 改行しやすい区切り文字（後ろで切る）
     break_after = set("。、．，）」』】〕〉》：:・/／")
-    # 行頭に出さない文字
     no_head = set("。、．，）」』】〕〉》！？!?：:;；ー〜～")
 
     while len(s) > max_chars:
@@ -202,7 +199,6 @@ def wrap_natural_japanese(text: str, max_chars: int = 24) -> str:
             s = ""
             break
 
-        # max_chars 付近で自然な切れ目を探す
         cut = -1
         for pos in range(min(len(s) - 2, max_chars + 2), max(4, max_chars - 9), -1):
             if s[pos - 1] in break_after and (len(s) - pos) >= 3:
@@ -218,11 +214,9 @@ def wrap_natural_japanese(text: str, max_chars: int = 24) -> str:
         if cut <= 0:
             cut = min(len(s) - 1, max_chars)
 
-        # 行頭禁則の調整
         while cut < len(s) and s[cut] in no_head:
             cut += 1
 
-        # 残りが1〜2文字になる場合は手前で切る
         if 0 < (len(s) - cut) <= 2 and cut > 5:
             cut -= 2
 
@@ -230,13 +224,11 @@ def wrap_natural_japanese(text: str, max_chars: int = 24) -> str:
         s = s[cut:]
 
     if s:
-        # 最終行が句読点1文字だけなら前へ結合
         if lines and s in {"、", "。"}:
             lines[-1] += s
         else:
             lines.append(s)
 
-    # 途中の行が「、」「。」だけで終わらないよう調整
     cleaned = []
     for line in lines:
         if cleaned and line in {"、", "。"}:
@@ -689,7 +681,6 @@ def render_pattern_body(slide, slide_data: dict, slide_w: float, slide_h: float)
             d_box = slide.shapes.add_textbox(x + Inches(0.22), cur_inner_y, col_w - Inches(0.44), max(Inches(0.55), dyn_box_h - (cur_inner_y - box_top) - Inches(0.18)))
             write_rich_text_to_frame(d_box.text_frame, wrapped_d, size_pt=12, color=COLOR_TEXT, bold=False)
 
-        # カード描画後に Before / After を追加して最前面に表示
         b_lbl = slide.shapes.add_textbox(left_x + Inches(0.1), lbl_y, col_w, Inches(0.44))
         write_rich_text_to_frame(b_lbl.text_frame, "Before", size_pt=24, color=COLOR_ACCENT, bold=True, line_spacing=1.0)
 
@@ -929,8 +920,9 @@ def generate_slides_with_gemini(api_key: str, title: str, client: str, version: 
     )
 
     raw_text = (response.text or "").strip()
-    raw_text = re.sub(r"^
-```(?:json)?\s*|\s*```\$", "", raw_text, flags=re.MULTILINE).strip()
+    fence = chr(96) * 3
+    fence_pattern = r"^" + fence + r"(?:json)?\s*|\s*" + fence + r"$"
+    raw_text = re.sub(fence_pattern, "", raw_text, flags=re.MULTILINE).strip()
     data = json.loads(raw_text)
     slides = data.get("slides", [])
     if not isinstance(slides, list) or len(slides) == 0:
