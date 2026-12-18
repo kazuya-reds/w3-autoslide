@@ -930,7 +930,7 @@ def generate_slides_with_gemini(api_key: str, title: str, client: str, version: 
 
     raw_text = (response.text or "").strip()
     raw_text = re.sub(r"^
-```(?:json)?\s*|\s*```$", "", raw_text, flags=re.MULTILINE).strip()
+```(?:json)?\s*|\s*```\$", "", raw_text, flags=re.MULTILINE).strip()
     data = json.loads(raw_text)
     slides = data.get("slides", [])
     if not isinstance(slides, list) or len(slides) == 0:
